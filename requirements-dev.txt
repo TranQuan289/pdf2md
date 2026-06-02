@@ -1,0 +1,6 @@
+# Dev/test dependencies for the Python converter (run `npm run test:py`).
+# The extension itself ships these as pre-built wheels in extension-pyodide/lib/;
+# these are only for running tests/test_converter.py on a normal CPython host.
+pdfplumber==0.10.4
+reportlab>=4.0
+pytest>=8.0

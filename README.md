@@ -17,17 +17,20 @@ Powered by **pdfplumber** (Python) running inside **Pyodide** (WebAssembly). Sam
 
 - 100% local — no uploads, no servers, no account required
 - Extracts text, headings, bullet lists, numbered lists, tables
+- Preserves **bold** / *italic*, inline `code`, and `[hyperlinks](…)`
 - Multi-column layout reordering
 - Page number / header / footer filtering
 - Complex tables rendered as HTML (`colspan`, `rowspan`)
 - Multilingual: Latin, Vietnamese, Chinese, Japanese, Korean
+- Preview the result, then **Copy** or **Download** — your choice
+- Light & dark mode (follows your system theme)
 
 ### Install (Developer Mode)
 
 1. Go to `chrome://extensions/`
 2. Enable **Developer mode** (top-right toggle)
 3. Click **Load unpacked** → select the `extension-pyodide/` folder
-4. Open any PDF tab → click the extension icon → **Download as .md**
+4. Open any PDF tab → click the extension icon → **Convert to .md**
 
 > First load takes 5–8 seconds (Pyodide initialising). Subsequent opens are instant.
 
@@ -45,9 +48,18 @@ To convert PDFs opened directly from your computer (e.g. `file:///Users/.../doc.
 
 Without this, Chrome blocks the extension from reading local files and the popup will show an error.
 
+### Develop & test
+
+```bash
+npm install && ./scripts/setup-libs.sh   # populate the git-ignored lib/
+npm run test:all                          # JS (vitest) + Python (pytest)
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full build/release flow.
+
 ### Bundle size
 
-~22 MB. Breakdown:
+~21 MB. Breakdown:
 
 | Component | Size | Purpose |
 |---|---|---|
@@ -96,17 +108,20 @@ Sử dụng **pdfplumber** (Python) chạy bên trong **Pyodide** (WebAssembly) 
 
 - 100% cục bộ — không upload, không server, không cần tài khoản
 - Trích xuất văn bản, tiêu đề, danh sách, bảng biểu
+- Giữ định dạng **đậm** / *nghiêng*, `code` inline và `[liên kết](…)`
 - Tự động sắp xếp lại bố cục nhiều cột
 - Lọc số trang, header, footer
 - Bảng phức tạp được render HTML (`colspan`, `rowspan`)
 - Đa ngôn ngữ: Latin, Tiếng Việt, Trung, Nhật, Hàn
+- Xem trước kết quả rồi **Copy** hoặc **Download** tuỳ ý
+- Giao diện sáng & tối (theo chủ đề hệ thống)
 
 ### Cài đặt (Developer Mode)
 
 1. Mở `chrome://extensions/`
 2. Bật **Developer mode** (góc trên bên phải)
 3. Bấm **Load unpacked** → chọn thư mục `extension-pyodide/`
-4. Mở tab PDF bất kỳ → bấm icon extension → **Download as .md**
+4. Mở tab PDF bất kỳ → bấm icon extension → **Convert to .md**
 
 > Lần đầu mở mất 5–8 giây để Pyodide khởi động. Các lần sau nhanh hơn nhờ cache.
 

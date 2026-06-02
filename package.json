@@ -9,14 +9,18 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:py": "pytest tests/test_converter.py -q",
+    "test:all": "vitest run && npm run test:py",
+    "icons": "python3 extension-pyodide/icons/make_icons.py",
+    "screenshots": "node scripts/screenshots.mjs"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TranQuan289/pdf2md.git"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": ["pdf", "markdown", "chrome-extension", "pyodide", "pdfplumber", "offline"],
+  "author": "Trần Quân",
   "license": "ISC",
   "type": "module",
   "bugs": {
