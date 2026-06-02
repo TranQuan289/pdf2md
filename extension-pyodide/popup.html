@@ -14,11 +14,21 @@
   <main>
     <div id="info">
       <div class="row"><span class="label">File:</span> <span id="filename">—</span></div>
-      <div class="row"><span class="label">Status:</span> <span id="status" aria-live="polite" aria-atomic="true">Loading…</span></div>
+      <div class="row"><span class="label">Status:</span> <span id="status" role="status" aria-live="polite" aria-atomic="true">Loading…</span></div>
       <div id="hint" class="hint" aria-live="polite"></div>
     </div>
 
-    <button id="convert" disabled aria-disabled="true">Download as .md</button>
+    <div id="bar" class="bar" hidden aria-hidden="true"><div class="bar-fill"></div></div>
+
+    <button id="convert" disabled aria-disabled="true">Convert to .md</button>
+
+    <div id="result" hidden>
+      <pre id="preview" aria-label="Markdown preview"></pre>
+      <div class="actions">
+        <button id="download">Download .md</button>
+        <button id="copy" class="secondary">Copy</button>
+      </div>
+    </div>
   </main>
 
   <footer>

@@ -5,20 +5,39 @@ const status = (msg) => ($("status").textContent = msg);
 const PDF_RE = /\.pdf(?:[?#]|$)/i;
 
 let converting = false;
-let progressTimer = null;
 let popupReady = false;
 let onPdfTab = false;
+let convertWatchdog = null;
+const CONVERT_TIMEOUT_MS = 90_000;
 
-function startFakeProgress() {
-  let pct = 0;
-  status("Converting… 0%");
-  progressTimer = setInterval(() => {
-    if (pct < 95) status(`Converting… ${++pct}%`);
-  }, 500);
+function showBar(on) {
+  const bar = $("bar");
+  if (bar) bar.hidden = !on;
 }
 
-function stopFakeProgress() {
-  if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+function startProgress() {
+  status("Converting…");
+  showBar(true);
+}
+
+function stopProgress() {
+  showBar(false);
+}
+
+function clearWatchdog() {
+  if (convertWatchdog) { clearTimeout(convertWatchdog); convertWatchdog = null; }
+}
+
+// Frees the popup UI if conversion never returns. The Python work runs
+// synchronously in the offscreen document and cannot be aborted from here —
+// this only re-enables the UI so the user isn't stuck forever.
+function startWatchdog() {
+  clearWatchdog();
+  convertWatchdog = setTimeout(() => {
+    stopProgress();
+    status("Conversion is taking too long — try a smaller PDF, then reload.");
+    setConverting(false);
+  }, CONVERT_TIMEOUT_MS);
 }
 
 async function scheduleFirstTimeHint() {
@@ -28,8 +47,8 @@ async function scheduleFirstTimeHint() {
     if (!popupReady) {
       const el = $("hint");
       if (el) el.textContent = isFirstTime
-        ? "First-time setup — this takes ~5s."
-        : "Reloading Python runtime — this takes ~5s.";
+        ? "Loading PDF converter (first use only, ~5s)…"
+        : "Reloading PDF converter (~5s)…";
     }
   }, 3000);
 }
@@ -46,6 +65,15 @@ function setConverting(active) {
   btn.setAttribute("aria-disabled", String(active));
   if (active) btn.setAttribute("aria-busy", "true");
   else btn.removeAttribute("aria-busy");
+}
+
+function enableConvert() {
+  showBar(false);
+  status("Ready.");
+  const btn = $("convert");
+  btn.disabled = false;
+  btn.setAttribute("aria-disabled", "false");
+  btn.focus();
 }
 
 // ===== Filename detection =====
@@ -161,25 +189,55 @@ async function detectIsPdf(url) {
 // ===== Result handler =====
 let displayStem = null;
 let currentTabId = null;
+let resultMarkdown = null;
+let resultFilename = null;
+let lastBlobUrl = null;
 
-function handleResult({ markdown, filename, pages, tables }, sendResponse) {
-  const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = blobUrl;
-  a.download = filename;
-  a.rel = "noopener";
-  a.style.display = "none";
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(blobUrl); }, 1000);
+function handleResult({ markdown, filename, pages, tables, warnings }, sendResponse) {
+  clearWatchdog();
+  resultMarkdown = markdown;
+  resultFilename = filename;
+  stopProgress();
+  const warn = warnings ? ` · ${warnings} section${warnings > 1 ? "s" : ""} may be incomplete` : "";
+  status(`Done — ${pages} pages, ${tables} tables, ${markdown.length.toLocaleString()} chars${warn}.`);
+  const preview = $("preview");
+  if (preview) preview.textContent = markdown.split("\n").slice(0, 20).join("\n");
+  $("convert").hidden = true;
+  $("result").hidden = false;
   if (currentTabId) chrome.storage.session.remove(`stem_${currentTabId}`).catch(() => {});
   chrome.storage.local.set({ [STORAGE_KEY_HAS_USED]: true }).catch(() => {});
-  stopFakeProgress();
-  status(`Done — ${pages} pages, ${tables} tables, ${markdown.length.toLocaleString()} chars.`);
   setConverting(false);
   sendResponse({ ok: true });
 }
+
+function downloadResult() {
+  if (!resultMarkdown) return;
+  if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+  const blob = new Blob([resultMarkdown], { type: "text/markdown;charset=utf-8" });
+  lastBlobUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = lastBlobUrl;
+  a.download = resultFilename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => { if (lastBlobUrl) { URL.revokeObjectURL(lastBlobUrl); lastBlobUrl = null; } }, 0);
+}
+
+async function copyResult(btn) {
+  if (!resultMarkdown) return;
+  try {
+    await navigator.clipboard.writeText(resultMarkdown);
+    const prev = btn.textContent;
+    btn.textContent = "Copied!";
+    setTimeout(() => { btn.textContent = prev; }, 1500);
+  } catch {
+    status("Copy failed — select the preview text and copy manually.");
+  }
+}
+
+window.addEventListener("unload", () => { if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl); });
 
 // ===== Messaging =====
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -190,15 +248,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       popupReady = true;
       clearHint();
       if (!onPdfTab) break;
-      status("Ready.");
-      $("convert").disabled = false;
-      $("convert").setAttribute("aria-disabled", "false");
+      enableConvert();
       break;
     case "result":
       handleResult(msg, sendResponse);
       return true;
     case "error":
-      stopFakeProgress();
+      clearWatchdog();
+      stopProgress();
       status(`Error: ${msg.message}`);
       if (converting) setConverting(false);
       break;
@@ -249,15 +306,15 @@ async function init() {
     if (resp?.ready) {
       popupReady = true;
       clearHint();
-      status("Ready.");
-      $("convert").disabled = false;
-      $("convert").setAttribute("aria-disabled", "false");
+      enableConvert();
     } else {
       status("Loading…");
+      showBar(true);
       scheduleFirstTimeHint();
     }
   } catch {
     status("Loading…");
+    showBar(true);
     scheduleFirstTimeHint();
   }
 
@@ -272,7 +329,7 @@ async function init() {
         resp = await fetch(url, { signal: controller.signal });
       } catch (e) {
         clearTimeout(fetchTimeout);
-        stopFakeProgress();
+        stopProgress();
         let msg;
         if (e.name === "AbortError") {
           msg = "Download timed out — PDF may be too large or your connection too slow.";
@@ -328,7 +385,8 @@ async function init() {
       for (let i = 0; i < bytes.length; i += 8192) {
         binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
       }
-      startFakeProgress();
+      startProgress();
+      startWatchdog();
       chrome.runtime.sendMessage({
         target: "offscreen",
         type: "convert",
@@ -336,11 +394,14 @@ async function init() {
         filename: `${ensureValidStem(displayStem)}.md`,
       });
     } catch (e) {
-      stopFakeProgress();
+      stopProgress();
       status(`Error: ${e.message}`);
       setConverting(false);
     }
   });
+
+  $("download").addEventListener("click", downloadResult);
+  $("copy").addEventListener("click", (e) => copyResult(e.currentTarget));
 }
 
 init();

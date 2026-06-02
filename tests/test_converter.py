@@ -18,6 +18,7 @@ from converter import (
     _merge_split_cells_up,
     _strip_empty_columns,
     _merge_complementary_columns,
+    _inline_md,
     NUMERIC_HEADING_RE,
     BULLET_RE,
 )
@@ -993,3 +994,214 @@ def test_tc45_real_interface_pdf_collapses_vertical_headers():
     ]
     for label in expected_horizontal:
         assert label in md, f"vertical label not collapsed to {label!r}"
+
+
+# ─── TC46: _inline_md unit — bold / italic / mono / link / plain ──────────────
+def test_tc46_inline_md_unit():
+    """TC46 — _inline_md wraps runs by style; plain single-font text is untouched."""
+    plain = [{"text": "h", "fontname": "Helvetica"},
+             {"text": "i", "fontname": "Helvetica"}]
+    assert _inline_md(plain) == "hi"  # no spurious markers
+
+    bold = [{"text": "x", "fontname": "Helvetica"},
+            {"text": "y", "fontname": "Helvetica-Bold"}]
+    assert _inline_md(bold) == "x**y**"
+
+    italic = [{"text": "z", "fontname": "Times-Italic"}]
+    assert _inline_md(italic) == "*z*"
+
+    both = [{"text": "q", "fontname": "Arial-BoldItalicMT"}]
+    assert _inline_md(both) == "***q***"
+
+    mono = [{"text": "a", "fontname": "Helvetica"},
+            {"text": "b", "fontname": "Courier"}]
+    assert _inline_md(mono) == "a`b`"
+
+    link = [{"text": "g", "fontname": "Helvetica", "_uri": "https://e.com"},
+            {"text": "o", "fontname": "Helvetica", "_uri": "https://e.com"}]
+    assert _inline_md(link) == "[go](https://e.com)"
+
+
+# ─── TC47: _inline_md keeps whitespace outside emphasis markers ───────────────
+def test_tc47_inline_md_whitespace():
+    """TC47 — leading/trailing spaces of a run stay outside the markers."""
+    chars = [{"text": "N", "fontname": "Helvetica"},
+             {"text": " ", "fontname": "Helvetica"},
+             {"text": "b", "fontname": "Helvetica-Bold"},
+             {"text": " ", "fontname": "Helvetica-Bold"},
+             {"text": "e", "fontname": "Helvetica"}]
+    # space between plain 'N ' and bold ' b ' stays unwrapped → no '** **'
+    assert _inline_md(chars) == "N **b** e"
+    assert "** **" not in _inline_md(chars)
+
+
+# ─── TC48: Bold run in a real PDF paragraph → **bold** ────────────────────────
+def test_tc48_bold_paragraph():
+    """TC48 — A bold word inside a normal line renders as **bold**."""
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        x = 72
+        c.drawString(x, 700, "Normal ")
+        x += c.stringWidth("Normal ", "Helvetica", 12)
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(x, 700, "bold")
+        x += c.stringWidth("bold", "Helvetica-Bold", 12)
+        c.setFont("Helvetica", 12)
+        c.drawString(x, 700, " text.")
+        c.showPage()
+
+    md = convert(make_pdf(draw))["markdown"]
+    assert "**bold**" in md
+    assert "Normal" in md and "text." in md
+
+
+# ─── TC49: Plain document gains no emphasis markers (regression guard) ────────
+def test_tc49_plain_has_no_markers():
+    """TC49 — A uniform-font document must not sprout stray * or ` markers."""
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        c.drawString(72, 700, "Just some plain prose here.")
+        c.drawString(72, 680, "Another ordinary sentence follows.")
+        c.showPage()
+
+    md = convert(make_pdf(draw))["markdown"]
+    assert "**" not in md and "*" not in md and "`" not in md
+
+
+# ─── TC50: Inline code — partial monospace run → `code` ───────────────────────
+def test_tc50_inline_code():
+    """TC50 — A monospace word inside a proportional line is backtick-wrapped."""
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        x = 72
+        c.drawString(x, 700, "Call ")
+        x += c.stringWidth("Call ", "Helvetica", 12)
+        c.setFont("Courier", 12)
+        c.drawString(x, 700, "run()")
+        x += c.stringWidth("run()", "Courier", 12)
+        c.setFont("Helvetica", 12)
+        c.drawString(x, 700, " now.")
+        c.showPage()
+
+    md = convert(make_pdf(draw))["markdown"]
+    assert "`run()`" in md
+
+
+# ─── TC51: Hyperlink annotation → [text](uri) ─────────────────────────────────
+def test_tc51_hyperlink():
+    """TC51 — A URI link annotation over text becomes [text](uri)."""
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        text = "Example site"
+        c.drawString(72, 700, text)
+        w = c.stringWidth(text, "Helvetica", 12)
+        c.linkURL("https://example.com", (72, 695, 72 + w, 713), relative=0)
+        c.showPage()
+
+    md = convert(make_pdf(draw))["markdown"]
+    assert "[Example site](https://example.com)" in md
+
+
+# ─── TC52: convert() return shape includes integer warnings ───────────────────
+def test_tc52_warnings_shape():
+    """TC52 — convert() returns a 'warnings' int; a clean PDF reports 0."""
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        c.drawString(72, 700, "A perfectly normal document.")
+        c.showPage()
+
+    result = convert(make_pdf(draw))
+    assert "warnings" in result and isinstance(result["warnings"], int)
+    assert result["warnings"] == 0
+
+
+# ─── TC53: Kitchen-sink — hardest combined layout preserves all structure ─────
+def test_tc53_kitchen_sink_structure_preserved():
+    """TC53 — One PDF combining the hardest cases at once: a styled paragraph
+    (bold/italic/link), a complex colspan table with bold+link INSIDE a cell,
+    and a long table forced across two pages. Verifies inline styling never
+    corrupts table structure and that every data row survives the page split."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4)
+    body = getSampleStyleSheet()["BodyText"]
+    story = [
+        Paragraph('See the <b>API reference</b> and the <i>migration guide</i>, '
+                  'or visit <a href="https://anthropic.com">our site</a>.', body),
+        Spacer(1, 12),
+    ]
+    complex_data = [
+        ["Region", "Q1", "Q2", "Total"],
+        ["APAC", "10", "20", "30"],
+        ["EMEA", "15", "25", "40"],
+        ["Notes", Paragraph('<b>Bold</b> w/ <a href="https://x.io">link</a>', body), "", ""],
+    ]
+    ct = Table(complex_data, colWidths=[90, 70, 70, 70])
+    ct.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 1, colors.black),
+        ("SPAN", (1, 3), (3, 3)),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+    ]))
+    story += [ct, Spacer(1, 12)]
+    long_rows = [["ID", "Name", "Value"]] + [[str(i), f"Item-{i}", str(i * 7)] for i in range(1, 46)]
+    lt = Table(long_rows, colWidths=[60, 200, 80], repeatRows=1)
+    lt.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.grey)]))
+    story.append(lt)
+    doc.build(story)
+
+    res = convert(buf.getvalue())
+    md = res["markdown"]
+
+    # Inline styling in body prose
+    assert "**API reference**" in md
+    assert "*migration guide*" in md
+    assert "[our site](https://anthropic.com)" in md
+
+    # Complex table: HTML with colspan, all values present, cell text intact
+    assert "<table" in md and 'colspan="3"' in md
+    for v in ("Region", "APAC", "EMEA", "Total", "Notes"):
+        assert v in md
+    # A cell that contained bold+link renders as plain text — NOT corrupted by markers
+    assert "Bold" in md and "link" in md
+
+    # Multi-page table: every one of the 45 data rows survives the page split
+    for i in range(1, 46):
+        assert f"Item-{i}" in md, f"row Item-{i} lost across the page break"
+
+    assert res["pages"] == 2 and res["warnings"] == 0
+
+
+# ─── TC54: _wrap_run escapes markdown metacharacters in styled runs ───────────
+def test_tc54_inline_md_escaping():
+    """TC54 — styled runs must not emit broken Markdown when the text itself
+    contains *, `, boundary _, or a link URL with parens/spaces."""
+    # bold text containing an asterisk → escaped
+    assert _inline_md([{"text": "a*b", "fontname": "Helvetica-Bold"}]) == "**a\\*b**"
+    # italic text with boundary underscores → escaped; intra-word _ left alone
+    assert _inline_md([{"text": "_hi_", "fontname": "Times-Italic"}]) == "*\\_hi\\_*"
+    assert _inline_md([{"text": "a_b", "fontname": "Times-Italic"}]) == "*a_b*"
+    # monospace text containing a backtick → fence widened, not escaped
+    assert _inline_md([{"text": "x`y", "fontname": "Courier"}]) == "``x`y``"
+    # link URL with a paren is percent-encoded so the link doesn't truncate
+    assert _inline_md([{"text": "t", "fontname": "Helvetica", "_uri": "http://e.com/a(b)"}]) \
+        == "[t](http://e.com/a%28b%29)"
+
+
+# ─── TC55: convert() reports warnings when table detection fails ──────────────
+def test_tc55_warnings_increment(monkeypatch):
+    """TC55 — when a page's table detection raises, convert() degrades
+    gracefully and surfaces a non-zero warnings count (the _warn path)."""
+    import pdfplumber
+
+    def boom(*a, **k):
+        raise RuntimeError("forced find_tables failure")
+
+    monkeypatch.setattr(pdfplumber.page.Page, "find_tables", boom)
+
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        c.drawString(72, 700, "Body text that still converts fine.")
+        c.showPage()
+
+    res = convert(make_pdf(draw))
+    assert res["warnings"] >= 1
+    assert "Body text" in res["markdown"]  # text path still works

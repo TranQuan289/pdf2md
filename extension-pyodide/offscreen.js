@@ -89,8 +89,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return false;
     }
     (async () => {
+      let data;
       try {
-        const data = Uint8Array.from(atob(msg.pdfBase64), (c) => c.charCodeAt(0));
+        data = Uint8Array.from(atob(msg.pdfBase64), (c) => c.charCodeAt(0));
+      } catch (_) {
+        broadcast({ target: "popup", type: "error", message: "Internal transfer error — please retry." });
+        return;
+      }
+      try {
         pyodide.globals.set("_pdf_bytes", data);
         const result = pyodide
           .runPython("convert(bytes(_pdf_bytes))")
@@ -99,7 +105,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
         const popupHandled = await new Promise((resolve) => {
           chrome.runtime.sendMessage(
-            { target: "popup", type: "result", markdown: result.markdown, filename: msg.filename, pages: result.pages, tables: result.tables },
+            { target: "popup", type: "result", markdown: result.markdown, filename: msg.filename, pages: result.pages, tables: result.tables, warnings: result.warnings },
             (resp) => resolve(!chrome.runtime.lastError && resp?.ok)
           );
         });

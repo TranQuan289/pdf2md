@@ -1,14 +1,25 @@
 import { STORAGE_KEY_HAS_USED, getOffscreenURL } from "./constants.js";
 
+let _ensuring = null;
+
+// Serialize concurrent callers (popup "ensure-offscreen" + startup prewarm) so
+// two check-then-create races can't both call createDocument — the second would
+// throw "Only a single offscreen document may be created".
 async function ensureOffscreen() {
-  const has = await chrome.offscreen.hasDocument();
-  if (!has) {
-    await chrome.offscreen.createDocument({
-      url: getOffscreenURL(),
-      reasons: ["WORKERS"],
-      justification: "Run Pyodide Python runtime for PDF conversion",
-    });
-  }
+  if (_ensuring) return _ensuring;
+  _ensuring = (async () => {
+    if (await chrome.offscreen.hasDocument()) return;
+    try {
+      await chrome.offscreen.createDocument({
+        url: getOffscreenURL(),
+        reasons: ["WORKERS"],
+        justification: "Run Pyodide Python runtime for PDF conversion",
+      });
+    } catch (e) {
+      if (!/single offscreen document/i.test(String(e?.message || e))) throw e;
+    }
+  })().finally(() => { _ensuring = null; });
+  return _ensuring;
 }
 
 async function maybePrewarmOffscreen() {

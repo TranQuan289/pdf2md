@@ -60,13 +60,44 @@ main { padding: 14px 16px; }
 
 .hint {
   font-size: 11px;
-  color: #9ca3af;
+  color: #6b7280;
   margin-top: 6px;
   font-style: italic;
   min-height: 0;
 }
 
-button#convert {
+/* Indeterminate progress bar shown while loading / converting.
+   Animated with `transform` (not margin/width) so it runs on the compositor
+   thread and keeps moving even while the offscreen document blocks its main
+   thread running the synchronous Python conversion. */
+.bar {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: #e5e7eb;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+.bar-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 40%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #0ea5e9, #6366f1);
+  animation: bar-slide 1.1s linear infinite;
+  will-change: transform;
+}
+@keyframes bar-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar-fill { animation: none; transform: none; width: 100%; opacity: 0.6; }
+}
+
+button {
   width: 100%;
   padding: 9px;
   background: #0ea5e9;
@@ -79,8 +110,34 @@ button#convert {
   transition: background 0.15s;
 }
 
-button#convert:hover:not(:disabled) { background: #0284c7; }
-button#convert:disabled { background: #d1d5db; cursor: not-allowed; }
+button:hover:not(:disabled) { background: #0284c7; }
+button:disabled { background: #d1d5db; cursor: not-allowed; }
+button:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+
+button.secondary {
+  background: #f1f5f9;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+}
+button.secondary:hover:not(:disabled) { background: #e2e8f0; }
+
+#result { margin-top: 12px; }
+#preview {
+  max-height: 160px;
+  overflow: auto;
+  background: white;
+  border: 1px solid #e5e5e5;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #334155;
+  margin-bottom: 10px;
+}
+.actions { display: flex; gap: 8px; }
 
 footer {
   border-top: 1px solid #e5e5e5;
@@ -94,3 +151,15 @@ footer strong { color: #0ea5e9; }
 
 footer a { color: inherit; text-decoration: none; }
 footer a:hover { text-decoration: none; }
+
+@media (prefers-color-scheme: dark) {
+  body { background: #0f172a; color: #e2e8f0; }
+  #info, #preview { background: #1e293b; border-color: #334155; }
+  .label, .hint { color: #94a3b8; }
+  #preview { color: #cbd5e1; }
+  .bar { background: #334155; }
+  button.secondary { background: #1e293b; color: #e2e8f0; border-color: #475569; }
+  button.secondary:hover:not(:disabled) { background: #334155; }
+  button:disabled { background: #475569; color: #94a3b8; }
+  footer { border-color: #334155; color: #94a3b8; }
+}

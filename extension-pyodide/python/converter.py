@@ -74,6 +74,102 @@ def _is_mono(font: str) -> bool:
     return any(h in f for h in MONO_HINTS)
 
 
+# Warnings surfaced to the UI ("N sections may be incomplete"). Module-level
+# because convert() runs single-threaded per call in Pyodide; cleared on entry.
+_WARNINGS = []
+
+
+def _warn(msg):
+    _WARNINGS.append(msg)
+
+
+def _style_key(c):
+    """Style signature of a char for inline-Markdown run grouping."""
+    fl = (c.get("fontname") or "").lower()
+    return ("bold" in fl, ("italic" in fl or "oblique" in fl), _is_mono(fl), c.get("_uri"))
+
+
+def _wrap_run(text, key):
+    """Wrap a same-style run: `mono`, **bold**, *italic*, ***both***, [text](uri).
+    Whitespace is kept outside the markers so we never emit '** **'. Emphasis
+    metacharacters in the text are escaped so styled runs don't emit broken
+    Markdown (e.g. a literal '*' or '`' inside bold text)."""
+    bold, italic, mono, uri = key
+    lead = text[:len(text) - len(text.lstrip())]
+    core = text.strip()
+    trail = text[len(text.rstrip()):] if text.rstrip() else ""
+    if core:
+        if mono:
+            # Code spans can't be backslash-escaped — widen the fence past the
+            # longest backtick run, padding if the text touches a backtick edge.
+            longest = max((len(m) for m in re.findall(r"`+", core)), default=0)
+            fence = "`" * (longest + 1)
+            pad = " " if core.startswith("`") or core.endswith("`") else ""
+            core = f"{fence}{pad}{core}{pad}{fence}"
+        else:
+            core = core.replace("\\", "\\\\").replace("*", "\\*").replace("`", "\\`")
+            core = re.sub(r"(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", r"\\_", core)
+            if bold and italic:
+                core = f"***{core}***"
+            elif bold:
+                core = f"**{core}**"
+            elif italic:
+                core = f"*{core}*"
+        if uri:
+            u = uri.replace("(", "%28").replace(")", "%29").replace(" ", "%20")
+            core = f"[{core}]({u})"
+    return lead + core + trail
+
+
+def _inline_md(chars):
+    """Rebuild a line's text preserving bold/italic, inline code and links.
+    With a single uniform font and no links this returns the plain joined text."""
+    if not chars:
+        return ""
+    out = []
+    run, run_key = [chars[0]], _style_key(chars[0])
+    for c in chars[1:]:
+        k = _style_key(c)
+        if k == run_key:
+            run.append(c)
+        else:
+            out.append(_wrap_run("".join(ch.get("text", "") for ch in run), run_key))
+            run, run_key = [c], k
+    out.append(_wrap_run("".join(ch.get("text", "") for ch in run), run_key))
+    return "".join(out)
+
+
+def _content_chars(chars, text, start):
+    """Chars from string offset `start` onward (assumes 1 char-dict per char).
+    Returns None if that assumption breaks, so callers fall back to plain text."""
+    if start <= 0 or "".join(c.get("text", "") for c in chars) != text:
+        return None
+    n = 0
+    for i, c in enumerate(chars):
+        if n >= start:
+            return chars[i:]
+        n += len(c.get("text", ""))
+    return None
+
+
+def _tag_hyperlinks(chars, page):
+    """Annotate chars whose centre falls inside a hyperlink rect with `_uri`."""
+    try:
+        links = [lk for lk in (page.hyperlinks or []) if lk.get("uri")]
+    except Exception:
+        return
+    if not links:
+        return
+    for c in chars:
+        cx = (c["x0"] + c["x1"]) / 2
+        cy = (c["top"] + c["bottom"]) / 2
+        for lk in links:
+            if (lk["x0"] - 1 <= cx <= lk["x1"] + 1
+                    and lk["top"] - 1 <= cy <= lk["bottom"] + 1):
+                c["_uri"] = lk["uri"]
+                break
+
+
 def _detect_blank_boxes(page):
     """Small rectangles = fill-in-the-blank answer boxes (e.g. [15], [16])."""
     boxes = []
@@ -813,6 +909,7 @@ def _render_html_table(tbl, extracted, page, blank_boxes,
         return "\n".join(out)
 
     except Exception:
+        _warn("complex table simplified to a basic grid")
         return _render_table(extracted)
 
 
@@ -1193,6 +1290,7 @@ def _compute_table_unified_xs(tables_data):
 
 def convert(pdf_bytes):
     pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
+    _WARNINGS.clear()
     try:
         pages_data = []
         total_tables = 0
@@ -1202,6 +1300,7 @@ def convert(pdf_bytes):
         for page in pdf.pages:
             raw_blank_boxes = _detect_blank_boxes(page)
             chars = _filter_vertical_chars(page.chars, page.height)
+            _tag_hyperlinks(chars, page)
             all_chars.extend(chars)
             lines = _chars_to_lines(chars)
             lines = _filter_page_artifacts(lines, page.height)
@@ -1229,6 +1328,7 @@ def convert(pdf_bytes):
                 pdfp_tables = _filter_nested_tables(pdfp_tables)
             except Exception:
                 pdfp_tables = []
+                _warn("table detection failed on a page")
 
             # Filter blank boxes: remove those that are table cell borders.
             # Small rectangles detected inside table bboxes are cell borders, not answer blanks.
@@ -1362,19 +1462,21 @@ def convert(pdf_bytes):
                     continue
                 m = BULLET_RE.match(text)
                 if m:
-                    out.append("- " + m.group(1))
+                    cc = _content_chars(ln["chars"], text, m.start(1))
+                    out.append("- " + (_inline_md(cc) if cc else m.group(1)))
                     prev_bottom = ln["bottom"]
                     continue
                 m = ORDERED_RE.match(text)
                 if m:
-                    out.append(f"{m.group(1)}. {m.group(2)}")
+                    cc = _content_chars(ln["chars"], text, m.start(2))
+                    out.append(f"{m.group(1)}. {_inline_md(cc) if cc else m.group(2)}")
                     prev_bottom = ln["bottom"]
                     continue
                 if all(_is_mono(c.get("fontname", "")) for c in ln["chars"]):
                     out.append("    " + text)
                     prev_bottom = ln["bottom"]
                     continue
-                out.append(text)
+                out.append(_inline_md(ln["chars"]))
                 prev_bottom = ln["bottom"]
             out.append("")
 
@@ -1385,6 +1487,7 @@ def convert(pdf_bytes):
             "markdown": markdown,
             "pages": len(pages_data),
             "tables": total_tables,
+            "warnings": len(_WARNINGS),
         }
     finally:
         pdf.close()

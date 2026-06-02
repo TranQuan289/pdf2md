@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { IDLE_TEARDOWN_MS } from "../extension-pyodide/constants.js";
 
 // ─── Mock Chrome APIs ───────────────────────────────────────────────────────
 const chromeMock = {
@@ -75,7 +76,6 @@ const CUSTOM_WHEELS = [
   "lib/wheels/pdfminer_six-20260107-py3-none-any.whl",
   "lib/wheels/pdfplumber-0.10.4-py3-none-any.whl",
 ];
-const IDLE_TEARDOWN_MS = 5 * 60 * 1000;
 const IDB_DB_NAME = "pyodide-cache";
 const IDB_STORE = "snapshots";
 const IDB_VERSION = 1;
@@ -292,8 +292,8 @@ describe("scheduleIdleTeardown", () => {
     expect(chromeMock.runtime.sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it("IDLE_TEARDOWN_MS is 5 minutes", () => {
-    expect(IDLE_TEARDOWN_MS).toBe(300_000);
+  it("IDLE_TEARDOWN_MS is 30 minutes (matches constants.js)", () => {
+    expect(IDLE_TEARDOWN_MS).toBe(1_800_000);
   });
 });
 
