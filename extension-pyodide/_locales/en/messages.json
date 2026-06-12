@@ -1,0 +1,85 @@
+{
+  "appDesc": {
+    "message": "Convert any PDF tab to Markdown — 100% local, no uploads, no servers. Your files never leave your browser."
+  },
+  "tagline": { "message": "Runs 100% locally · No uploads · Your files stay private" },
+  "labelFile": { "message": "File:" },
+  "labelStatus": { "message": "Status:" },
+  "convertButton": { "message": "Convert to .md" },
+  "cancelButton": { "message": "Cancel" },
+  "downloadButton": { "message": "Download" },
+  "copyButton": { "message": "Copy" },
+  "labelFormat": { "message": "Format:" },
+  "optMd": { "message": "Markdown (.md)" },
+  "optJson": { "message": "JSON (.json)" },
+  "optHtml": { "message": "HTML (.html)" },
+  "tocCheckbox": { "message": "Add table of contents" },
+  "tocHeading": { "message": "Table of contents" },
+  "copyDone": { "message": "Copied!" },
+  "previewAria": { "message": "Markdown preview" },
+  "statusLoading": { "message": "Loading…" },
+  "statusReady": { "message": "Ready." },
+  "statusConverting": { "message": "Converting…" },
+  "statusCancelled": { "message": "Cancelled." },
+  "statusCancelledReloading": { "message": "Cancelled — reloading converter…" },
+  "filenamePending": { "message": "(auto-detected after fetch)" },
+  "filenameFallback": { "message": "document" },
+  "hintFirstUse": { "message": "Loading PDF converter (first use only, ~5s)…" },
+  "hintReloading": { "message": "Reloading PDF converter (~5s)…" },
+  "statusDownloading": {
+    "message": "Downloading PDF… $PERCENT$%",
+    "placeholders": { "percent": { "content": "$1" } }
+  },
+  "statusDownloadingMb": {
+    "message": "Downloading PDF… $MB$ MB",
+    "placeholders": { "mb": { "content": "$1" } }
+  },
+  "statusDone": {
+    "message": "Done — $PAGES$ pages, $TABLES$ tables, $CHARS$ chars$WARN$.",
+    "placeholders": {
+      "pages": { "content": "$1" },
+      "tables": { "content": "$2" },
+      "chars": { "content": "$3" },
+      "warn": { "content": "$4" }
+    }
+  },
+  "statusWarnSuffix": {
+    "message": " · $COUNT$ section(s) may be incomplete",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "errorPrefix": {
+    "message": "Error: $MSG$",
+    "placeholders": { "msg": { "content": "$1" } }
+  },
+  "errScanned": { "message": "This looks like a scanned or image-only PDF — no text could be extracted. OCR isn't supported." },
+  "errCopyFailed": { "message": "Copy failed — select the preview text and copy manually." },
+  "errTooLong": { "message": "Conversion is taking too long — try a smaller PDF, then reload." },
+  "errNoTabAccess": { "message": "No access to this tab. If opening a local PDF, enable \"Allow access to file URLs\": chrome://extensions → PDF to MD → Details." },
+  "errNotPdf": { "message": "Current tab is not a PDF." },
+  "errDownloadTimeout": { "message": "Download timed out — PDF may be too large or your connection too slow." },
+  "errFileAccess": { "message": "Enable \"Allow access to file URLs\": chrome://extensions → PDF to MD → Details." },
+  "errNetwork": { "message": "Network error — check your connection and try again." },
+  "err401": { "message": "This PDF requires login — open it in the tab first, then retry." },
+  "err403": { "message": "Access denied — the server does not allow downloading this PDF." },
+  "err404": { "message": "PDF not found — the link may be broken." },
+  "err429": { "message": "Too many requests — please wait a moment and try again." },
+  "errHttpStatus": {
+    "message": "Server returned HTTP $STATUS$.",
+    "placeholders": { "status": { "content": "$1" } }
+  },
+  "ofsLoadingRuntime": { "message": "Loading Python runtime…" },
+  "ofsLoadingLibs": { "message": "Loading PDF libraries…" },
+  "ofsInstalling": { "message": "Installing PDF parsers…" },
+  "ofsAlmostReady": { "message": "Almost ready…" },
+  "ofsErrMemory": { "message": "Not enough memory to load Python runtime — try closing other tabs." },
+  "ofsErrWasm": { "message": "WebAssembly failed — Chrome 116+ required. Please update your browser." },
+  "ofsErrLoad": { "message": "Failed to load required files — the extension may be corrupted. Try reinstalling." },
+  "ofsErrStart": { "message": "Failed to start Python runtime — try reloading the extension." },
+  "ofsNotReady": { "message": "Not ready yet — please wait." },
+  "ofsTransferErr": { "message": "Internal transfer error — please retry." },
+  "ofsErrEncrypted": { "message": "This PDF is password-protected. Remove the password first, then retry." },
+  "ofsErrCorrupted": { "message": "Cannot read this PDF — file may be corrupted. Try re-downloading it." },
+  "ofsErrOom": { "message": "Not enough memory — try a smaller PDF (recommended: under 50 pages)." },
+  "ofsErrUnsupported": { "message": "Unsupported PDF format — conversion failed." },
+  "ofsErrGeneric": { "message": "Conversion failed — unsupported or damaged PDF." }
+}

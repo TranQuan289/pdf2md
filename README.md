@@ -23,6 +23,10 @@ Powered by **pdfplumber** (Python) running inside **Pyodide** (WebAssembly). Sam
 - Complex tables rendered as HTML (`colspan`, `rowspan`)
 - Multilingual: Latin, Vietnamese, Chinese, Japanese, Korean
 - Preview the result, then **Copy** or **Download** — your choice
+- Export as **Markdown, JSON (structured) or HTML**, with an optional auto **Table of Contents** (anchor links from headings)
+- **Cancel** a running conversion at any time
+- Detects scanned / image-only PDFs and tells you instead of saving a blank file
+- Interface localized in English and Vietnamese (follows your browser language)
 - Light & dark mode (follows your system theme)
 
 ### Install (Developer Mode)
@@ -71,7 +75,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full build/release flow.
 
 ### Limitations
 
-- **No OCR** — scanned/image-only PDFs produce no text
+- **No OCR** — scanned/image-only PDFs produce no text (the extension detects this and warns instead of saving a blank file)
 - **No SVG/diagrams** — visual elements are skipped
 - **Encrypted PDFs** — not supported; shows an error message
 
@@ -114,6 +118,10 @@ Sử dụng **pdfplumber** (Python) chạy bên trong **Pyodide** (WebAssembly) 
 - Bảng phức tạp được render HTML (`colspan`, `rowspan`)
 - Đa ngôn ngữ: Latin, Tiếng Việt, Trung, Nhật, Hàn
 - Xem trước kết quả rồi **Copy** hoặc **Download** tuỳ ý
+- Xuất ra **Markdown, JSON (có cấu trúc) hoặc HTML**, kèm tuỳ chọn **Mục lục** tự sinh (anchor link từ heading)
+- **Hủy** chuyển đổi đang chạy bất cứ lúc nào
+- Nhận diện PDF scan / chỉ có ảnh và báo rõ thay vì lưu tệp rỗng
+- Giao diện song ngữ Anh / Việt (theo ngôn ngữ trình duyệt)
 - Giao diện sáng & tối (theo chủ đề hệ thống)
 
 ### Cài đặt (Developer Mode)
@@ -141,7 +149,7 @@ Nếu không bật, Chrome sẽ chặn extension đọc file local và popup s�
 
 ### Giới hạn
 
-- **Không có OCR** — PDF scan (toàn hình ảnh) sẽ không trích xuất được text
+- **Không có OCR** — PDF scan (toàn hình ảnh) sẽ không trích xuất được text (tiện ích nhận diện và cảnh báo thay vì lưu tệp rỗng)
 - **Không xử lý SVG/biểu đồ** — bỏ qua các thành phần đồ họa
 - **PDF mã hoá** — không hỗ trợ, sẽ hiện thông báo lỗi
 

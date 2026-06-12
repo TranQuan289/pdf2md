@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 
 // ─── Mock Chrome APIs ─────────────────────────────────────────────────────────
 const chromeMock = {
@@ -135,5 +138,23 @@ describe("edge case: chrome.runtime.getURL missing would crash eager constants",
     expect(() => getURLBase()).toThrow();
 
     vi.stubGlobal("chrome", origChrome);
+  });
+});
+
+// ─── Version parity ───────────────────────────────────────────────────────────
+// The Web Store reads the manifest version; package.json must not drift from it.
+describe("version parity (package.json ↔ manifest.json)", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, "extension-pyodide", "manifest.json"), "utf8")
+  );
+
+  it("package.json version matches manifest.json version", () => {
+    expect(pkg.version).toBe(manifest.version);
+  });
+
+  it("manifest version is a semver-like string", () => {
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });

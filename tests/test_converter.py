@@ -19,6 +19,7 @@ from converter import (
     _strip_empty_columns,
     _merge_complementary_columns,
     _inline_md,
+    _filter_vertical_chars,
     NUMERIC_HEADING_RE,
     BULLET_RE,
 )
@@ -1205,3 +1206,64 @@ def test_tc55_warnings_increment(monkeypatch):
     res = convert(make_pdf(draw))
     assert res["warnings"] >= 1
     assert "Body text" in res["markdown"]  # text path still works
+
+
+# ─── TC56: convert() reports text_chars for a normal text PDF ─────────────────
+def test_tc56_text_chars_present():
+    """TC56 — a PDF with real text reports a positive text_chars count."""
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        c.drawString(72, 700, "Hello World")
+        c.showPage()
+
+    res = convert(make_pdf(draw))
+    assert "text_chars" in res and isinstance(res["text_chars"], int)
+    # Whitespace-only glyphs (the space) are excluded — count is non-blank chars.
+    assert res["text_chars"] == len("Hello World".replace(" ", ""))
+
+
+# ─── TC57: image-only / scanned PDF → text_chars == 0 ─────────────────────────
+def test_tc57_scanned_pdf_has_zero_text_chars():
+    """TC57 — a page with only vector graphics and no glyphs (the signature of
+    a scanned / image-only PDF) yields text_chars == 0 so the UI can warn
+    instead of presenting an empty result as success."""
+    def draw(c):
+        c.setFillColorRGB(0.2, 0.4, 0.6)
+        c.rect(100, 500, 300, 200, fill=1)  # drawn shape, no text
+        c.showPage()
+
+    res = convert(make_pdf(draw))
+    assert res["pages"] == 1
+    assert res["text_chars"] == 0
+    assert res["markdown"].strip() == ""
+
+
+# ─── TC58: link URI with <> is percent-encoded ────────────────────────────────
+def test_tc58_link_uri_angle_brackets():
+    """TC58 — < and > inside a link URI would break the [text](uri) syntax;
+    they must be percent-encoded like parens and spaces."""
+    chars = [{"text": "t", "fontname": "Helvetica", "_uri": "http://e.com/?q=<x>"}]
+    assert _inline_md(chars) == "[t](http://e.com/?q=%3Cx%3E)"
+
+
+# ─── TC59: _filter_vertical_chars keeps prose, drops decoration columns ───────
+def test_tc59_filter_vertical_chars():
+    """TC60 — an isolated vertical decoration column is dropped while parallel
+    columns (each char has a horizontal neighbor) and normal prose survive.
+    Regression guard for the Y-bucketed neighbor index."""
+    page_height = 800
+    # Isolated vertical column: 6 chars at x=50 spanning 400 pt, no neighbors.
+    decoration = [{"text": "v", "x0": 50.0, "top": 100.0 + 80 * i} for i in range(6)]
+    # Two parallel columns 8 pt apart — every char has a neighbor → kept.
+    paired = [
+        {"text": "p", "x0": x, "top": 100.0 + 80 * i}
+        for i in range(6)
+        for x in (200.0, 208.0)
+    ]
+    # Normal prose word on one row, far from the columns.
+    prose = [{"text": "w", "x0": 300.0 + 7 * i, "top": 300.0} for i in range(5)]
+
+    kept = _filter_vertical_chars(decoration + paired + prose, page_height)
+    assert all(c not in kept for c in decoration)
+    assert all(c in kept for c in paired)
+    assert all(c in kept for c in prose)

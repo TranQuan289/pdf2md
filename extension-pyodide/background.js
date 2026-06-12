@@ -18,7 +18,9 @@ async function ensureOffscreen() {
     } catch (e) {
       if (!/single offscreen document/i.test(String(e?.message || e))) throw e;
     }
-  })().finally(() => { _ensuring = null; });
+  })().finally(() => {
+    _ensuring = null;
+  });
   return _ensuring;
 }
 

@@ -11,7 +11,15 @@ export const IDLE_TEARDOWN_MS = 30 * 60 * 1000;
 
 export const STORAGE_KEY_HAS_USED = "hasUsedExtension";
 
-export function getURLBase() { return chrome.runtime.getURL(""); }
-export function getOffscreenURL() { return chrome.runtime.getURL("offscreen.html"); }
-export function getPyodideIndexURL() { return chrome.runtime.getURL("lib/pyodide/"); }
-export function getConverterURL() { return chrome.runtime.getURL("python/converter.py"); }
+export function getURLBase() {
+  return chrome.runtime.getURL("");
+}
+export function getOffscreenURL() {
+  return chrome.runtime.getURL("offscreen.html");
+}
+export function getPyodideIndexURL() {
+  return chrome.runtime.getURL("lib/pyodide/");
+}
+export function getConverterURL() {
+  return chrome.runtime.getURL("python/converter.py");
+}

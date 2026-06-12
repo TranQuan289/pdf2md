@@ -1,14 +1,38 @@
 import { STORAGE_KEY_HAS_USED } from "./constants.js";
+import { buildToc, mdToHtml, mdToJson } from "./export.js";
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => ($("status").textContent = msg);
+const t = (k, subs) => chrome.i18n.getMessage(k, subs);
+const errStatus = (m) => status(t("errorPrefix", [m]));
 const PDF_RE = /\.pdf(?:[?#]|$)/i;
+
+// Replace static UI text from _locales (data-i18n → textContent,
+// data-i18n-aria → aria-label). Runs before any dynamic status updates.
+function localizeStatic() {
+  for (const el of document.querySelectorAll("[data-i18n]")) {
+    const m = t(el.dataset.i18n);
+    if (m) el.textContent = m;
+  }
+  for (const el of document.querySelectorAll("[data-i18n-aria]")) {
+    const m = t(el.dataset.i18nAria);
+    if (m) el.setAttribute("aria-label", m);
+  }
+}
 
 let converting = false;
 let popupReady = false;
 let onPdfTab = false;
 let convertWatchdog = null;
-const CONVERT_TIMEOUT_MS = 90_000;
+const CONVERT_TIMEOUT_MS = 120_000;
+
+// Cancel support: the active download's AbortController, and whether we've
+// handed the PDF to the offscreen runtime (convertPhase — Python is running and
+// can only be stopped by tearing the offscreen document down). userCancelled
+// suppresses the download error path when the abort was a deliberate cancel.
+let activeController = null;
+let convertPhase = false;
+let userCancelled = false;
 
 function showBar(on) {
   const bar = $("bar");
@@ -16,7 +40,7 @@ function showBar(on) {
 }
 
 function startProgress() {
-  status("Converting…");
+  status(t("statusConverting"));
   showBar(true);
 }
 
@@ -25,18 +49,38 @@ function stopProgress() {
 }
 
 function clearWatchdog() {
-  if (convertWatchdog) { clearTimeout(convertWatchdog); convertWatchdog = null; }
+  if (convertWatchdog) {
+    clearTimeout(convertWatchdog);
+    convertWatchdog = null;
+  }
 }
 
-// Frees the popup UI if conversion never returns. The Python work runs
-// synchronously in the offscreen document and cannot be aborted from here —
-// this only re-enables the UI so the user isn't stuck forever.
+// Kill the offscreen document (the only way to stop the synchronous Python
+// run) and spin up a fresh one; the popup stays locked until "ready" arrives.
+function restartOffscreen(message) {
+  popupReady = false;
+  chrome.runtime.sendMessage({ type: "close-offscreen" });
+  chrome.runtime.sendMessage({ type: "ensure-offscreen" });
+  const btn = $("convert");
+  btn.disabled = true;
+  btn.setAttribute("aria-disabled", "true");
+  status(message);
+  showBar(true);
+  scheduleFirstTimeHint();
+}
+
+// Recovers the popup if conversion never returns. The stuck Python run keeps
+// the offscreen runtime unusable, so restart it like a cancel — otherwise a
+// stale result could land on an unlocked UI or a retry would queue behind it.
 function startWatchdog() {
   clearWatchdog();
   convertWatchdog = setTimeout(() => {
+    userCancelled = true;
+    convertPhase = false;
+    activeController = null;
     stopProgress();
-    status("Conversion is taking too long — try a smaller PDF, then reload.");
     setConverting(false);
+    restartOffscreen(t("errTooLong"));
   }, CONVERT_TIMEOUT_MS);
 }
 
@@ -46,9 +90,7 @@ async function scheduleFirstTimeHint() {
   setTimeout(() => {
     if (!popupReady) {
       const el = $("hint");
-      if (el) el.textContent = isFirstTime
-        ? "Loading PDF converter (first use only, ~5s)…"
-        : "Reloading PDF converter (~5s)…";
+      if (el) el.textContent = t(isFirstTime ? "hintFirstUse" : "hintReloading");
     }
   }, 3000);
 }
@@ -65,15 +107,42 @@ function setConverting(active) {
   btn.setAttribute("aria-disabled", String(active));
   if (active) btn.setAttribute("aria-busy", "true");
   else btn.removeAttribute("aria-busy");
+  const cancel = $("cancel");
+  if (cancel) cancel.hidden = !active;
 }
 
 function enableConvert() {
   showBar(false);
-  status("Ready.");
+  status(t("statusReady"));
   const btn = $("convert");
   btn.disabled = false;
   btn.setAttribute("aria-disabled", "false");
   btn.focus();
+}
+
+// Abort an in-flight conversion. During download we just abort the fetch.
+// Once the PDF is in the offscreen runtime (convertPhase), the synchronous
+// Python cannot be interrupted — the only reliable stop is to close the
+// offscreen document (killing the WASM execution) and spin up a fresh one.
+function cancelConversion() {
+  if (!converting) return;
+  userCancelled = true;
+  clearWatchdog();
+  if (activeController) {
+    try {
+      activeController.abort();
+    } catch (_) {}
+  }
+  const wasConverting = convertPhase;
+  convertPhase = false;
+  activeController = null;
+  stopProgress();
+  setConverting(false);
+  if (wasConverting) {
+    restartOffscreen(t("statusCancelledReloading"));
+  } else {
+    status(t("statusCancelled"));
+  }
 }
 
 // ===== Filename detection =====
@@ -97,7 +166,9 @@ function tryUrlPath(url) {
     const u = new URL(url);
     const last = decodeURIComponent(u.pathname.split("/").pop() || "");
     return cleanStem(last);
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function tryUrlParams(url) {
@@ -111,7 +182,9 @@ function tryUrlParams(url) {
       if (s) return s;
     }
     return null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function tryTabTitle(title) {
@@ -130,19 +203,27 @@ async function tryOpenerTab(openerTabId) {
   try {
     const opener = await chrome.tabs.get(openerTabId);
     return tryTabTitle(opener.title);
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function tryContentDisposition(header) {
   if (!header) return null;
   let m = header.match(/filename\*\s*=\s*[^']*'[^']*'([^;]+)/i);
   if (m) {
-    try { return cleanStem(decodeURIComponent(m[1].trim().replace(/^"|"$/g, ""))); }
-    catch { return cleanStem(m[1].trim().replace(/^"|"$/g, "")); }
+    try {
+      return cleanStem(decodeURIComponent(m[1].trim().replace(/^"|"$/g, "")));
+    } catch {
+      return cleanStem(m[1].trim().replace(/^"|"$/g, ""));
+    }
   }
   m = header.match(/filename\s*=\s*"?([^";]+)"?/i);
   return m ? cleanStem(m[1]) : null;
 }
+
+const fallbackStem = () =>
+  `${t("filenameFallback") || "document"}-${new Date().toISOString().slice(0, 10)}`;
 
 function domainBasedFallback(url) {
   let domain = "";
@@ -151,13 +232,12 @@ function domainBasedFallback(url) {
     else if (url) domain = new URL(url).hostname;
   } catch {}
   domain = (domain || "").replace(/^www\./, "").replace(/[^\w.-]/g, "");
-  if (!domain) domain = "document";
-  return `${domain}-${new Date().toISOString().slice(0, 10)}`;
+  return domain ? `${domain}-${new Date().toISOString().slice(0, 10)}` : fallbackStem();
 }
 
 function ensureValidStem(stem) {
   let s = (stem || "").trim().replace(/^[\s.-]+|[\s.-]+$/g, "");
-  if (!s || /^[^a-zA-Z0-9À-￿]/.test(s)) return `document-${new Date().toISOString().slice(0, 10)}`;
+  if (!s || /^[^a-zA-Z0-9À-￿]/.test(s)) return fallbackStem();
   return s;
 }
 
@@ -183,7 +263,9 @@ async function detectIsPdf(url) {
   try {
     const r = await fetch(url, { method: "HEAD" });
     return (r.headers.get("content-type") || "").toLowerCase().includes("pdf");
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 // ===== Result handler =====
@@ -191,59 +273,111 @@ let displayStem = null;
 let currentTabId = null;
 let resultMarkdown = null;
 let resultFilename = null;
+let resultPages = null;
 let lastBlobUrl = null;
 
-function handleResult({ markdown, filename, pages, tables, warnings }, sendResponse) {
+const stemOf = (name) => (name || "document").replace(/\.[^./\\]*$/, "");
+
+// Build the chosen export format from the converter's Markdown. Pure transforms
+// from export.js — no Pyodide round-trip.
+function buildOutput() {
+  const fmt = $("format")?.value || "md";
+  const withToc = !!$("toc")?.checked;
+  const md = resultMarkdown || "";
+  const stem = stemOf(resultFilename);
+  if (fmt === "json") {
+    const json = mdToJson(md, { source: `${stem}.pdf`, pages: resultPages });
+    return { text: JSON.stringify(json, null, 2), ext: "json", mime: "application/json" };
+  }
+  if (fmt === "html") {
+    const body = withToc ? `${buildToc(md, { heading: t("tocHeading") })}\n\n${md}` : md;
+    return { text: mdToHtml(body, { title: stem }), ext: "html", mime: "text/html" };
+  }
+  const toc = withToc ? buildToc(md, { heading: t("tocHeading") }) : "";
+  return { text: toc ? `${toc}\n\n${md}` : md, ext: "md", mime: "text/markdown" };
+}
+
+function updatePreview() {
+  const preview = $("preview");
+  if (!preview || !resultMarkdown) return;
+  preview.textContent = buildOutput().text.split("\n").slice(0, 20).join("\n");
+}
+
+function handleResult({ markdown, filename, pages, tables, warnings, textChars }, sendResponse) {
   clearWatchdog();
+  convertPhase = false;
+  activeController = null;
+  stopProgress();
+  chrome.storage.local.set({ [STORAGE_KEY_HAS_USED]: true }).catch(() => {});
+  // No extractable text → scanned / image-only PDF. Warn instead of presenting
+  // an empty result as success; keep the Convert button for a retry.
+  if (textChars === 0) {
+    status(t("errScanned"));
+    setConverting(false);
+    sendResponse({ ok: true });
+    return;
+  }
   resultMarkdown = markdown;
   resultFilename = filename;
-  stopProgress();
-  const warn = warnings ? ` · ${warnings} section${warnings > 1 ? "s" : ""} may be incomplete` : "";
-  status(`Done — ${pages} pages, ${tables} tables, ${markdown.length.toLocaleString()} chars${warn}.`);
-  const preview = $("preview");
-  if (preview) preview.textContent = markdown.split("\n").slice(0, 20).join("\n");
+  resultPages = pages;
+  const warn = warnings ? t("statusWarnSuffix", [String(warnings)]) : "";
+  status(t("statusDone", [String(pages), String(tables), markdown.length.toLocaleString(), warn]));
   $("convert").hidden = true;
   $("result").hidden = false;
+  updatePreview();
   if (currentTabId) chrome.storage.session.remove(`stem_${currentTabId}`).catch(() => {});
-  chrome.storage.local.set({ [STORAGE_KEY_HAS_USED]: true }).catch(() => {});
   setConverting(false);
   sendResponse({ ok: true });
 }
 
 function downloadResult() {
   if (!resultMarkdown) return;
+  const { text, ext, mime } = buildOutput();
   if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
-  const blob = new Blob([resultMarkdown], { type: "text/markdown;charset=utf-8" });
+  const blob = new Blob([text], { type: `${mime};charset=utf-8` });
   lastBlobUrl = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = lastBlobUrl;
-  a.download = resultFilename;
+  a.download = `${stemOf(resultFilename)}.${ext}`;
   a.rel = "noopener";
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => { if (lastBlobUrl) { URL.revokeObjectURL(lastBlobUrl); lastBlobUrl = null; } }, 0);
+  // Give the download a moment to claim the URL before revoking; the unload
+  // handler covers the popup closing first.
+  setTimeout(() => {
+    if (lastBlobUrl) {
+      URL.revokeObjectURL(lastBlobUrl);
+      lastBlobUrl = null;
+    }
+  }, 5000);
 }
 
 async function copyResult(btn) {
   if (!resultMarkdown) return;
   try {
-    await navigator.clipboard.writeText(resultMarkdown);
+    await navigator.clipboard.writeText(buildOutput().text);
     const prev = btn.textContent;
-    btn.textContent = "Copied!";
-    setTimeout(() => { btn.textContent = prev; }, 1500);
+    btn.textContent = t("copyDone");
+    setTimeout(() => {
+      btn.textContent = prev;
+    }, 1500);
   } catch {
-    status("Copy failed — select the preview text and copy manually.");
+    status(t("errCopyFailed"));
   }
 }
 
-window.addEventListener("unload", () => { if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl); });
+window.addEventListener("unload", () => {
+  if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+});
 
 // ===== Messaging =====
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.target !== "popup") return false;
   switch (msg.type) {
-    case "progress": status(msg.message); break;
+    case "progress":
+      status(msg.message);
+      break;
     case "ready":
       popupReady = true;
       clearHint();
@@ -251,12 +385,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       enableConvert();
       break;
     case "result":
+      if (userCancelled) {
+        sendResponse({ ok: true });
+        return true;
+      }
       handleResult(msg, sendResponse);
       return true;
     case "error":
+      if (userCancelled) break; // stray error from a cancelled run
       clearWatchdog();
+      convertPhase = false;
+      activeController = null;
       stopProgress();
-      status(`Error: ${msg.message}`);
+      errStatus(msg.message);
       if (converting) setConverting(false);
       break;
   }
@@ -268,33 +409,36 @@ async function loadCachedStem(tabId) {
   try {
     const data = await chrome.storage.session.get(`stem_${tabId}`);
     return data[`stem_${tabId}`] || null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 async function saveCachedStem(tabId, stem) {
-  try { await chrome.storage.session.set({ [`stem_${tabId}`]: stem }); } catch {}
+  try {
+    await chrome.storage.session.set({ [`stem_${tabId}`]: stem });
+  } catch {}
 }
 
 // ===== Main =====
 async function init() {
+  localizeStatic();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const url = tab?.url || tab?.pendingUrl || "";
   currentTabId = tab?.id || null;
 
-  displayStem = await loadCachedStem(currentTabId) || await detectFilename(tab);
+  displayStem = (await loadCachedStem(currentTabId)) || (await detectFilename(tab));
   if (displayStem) saveCachedStem(currentTabId, displayStem);
-  $("filename").textContent = displayStem
-    ? `${displayStem}.pdf`
-    : "(auto-detected after fetch)";
+  $("filename").textContent = displayStem ? `${displayStem}.pdf` : t("filenamePending");
 
   if (!url) {
-    status('No access to this tab. If opening a local PDF, enable "Allow access to file URLs": chrome://extensions → PDF to MD → Details.');
+    status(t("errNoTabAccess"));
     return;
   }
 
   const isPdf = await detectIsPdf(url);
   if (!isPdf) {
-    status("Current tab is not a PDF.");
+    status(t("errNotPdf"));
     return;
   }
   onPdfTab = true;
@@ -308,37 +452,41 @@ async function init() {
       clearHint();
       enableConvert();
     } else {
-      status("Loading…");
+      status(t("statusLoading"));
       showBar(true);
       scheduleFirstTimeHint();
     }
   } catch {
-    status("Loading…");
+    status(t("statusLoading"));
     showBar(true);
     scheduleFirstTimeHint();
   }
 
   $("convert").addEventListener("click", async () => {
     setConverting(true);
+    userCancelled = false;
+    convertPhase = false;
     const controller = new AbortController();
+    activeController = controller;
     const fetchTimeout = setTimeout(() => controller.abort(), 120_000);
     try {
-      status("Downloading PDF… 0%");
+      status(t("statusDownloading", ["0"]));
       let resp;
       try {
         resp = await fetch(url, { signal: controller.signal });
       } catch (e) {
         clearTimeout(fetchTimeout);
+        if (userCancelled) return;
         stopProgress();
         let msg;
         if (e.name === "AbortError") {
-          msg = "Download timed out — PDF may be too large or your connection too slow.";
+          msg = t("errDownloadTimeout");
         } else if (url.startsWith("file://")) {
-          msg = 'Enable "Allow access to file URLs": chrome://extensions → PDF to MD → Details.';
+          msg = t("errFileAccess");
         } else {
-          msg = "Network error — check your connection and try again.";
+          msg = t("errNetwork");
         }
-        status(`Error: ${msg}`);
+        errStatus(msg);
         setConverting(false);
         return;
       }
@@ -346,12 +494,12 @@ async function init() {
 
       if (!resp.ok) {
         const hints = {
-          401: "This PDF requires login — open it in the tab first, then retry.",
-          403: "Access denied — the server does not allow downloading this PDF.",
-          404: "PDF not found — the link may be broken.",
-          429: "Too many requests — please wait a moment and try again.",
+          401: t("err401"),
+          403: t("err403"),
+          404: t("err404"),
+          429: t("err429"),
         };
-        throw new Error(hints[resp.status] || `Server returned HTTP ${resp.status}.`);
+        throw new Error(hints[resp.status] || t("errHttpStatus", [String(resp.status)]));
       }
 
       if (!displayStem) {
@@ -371,15 +519,22 @@ async function init() {
         chunks.push(value);
         received += value.length;
         if (contentLength > 0) {
-          status(`Downloading PDF… ${Math.min(99, Math.round(received / contentLength * 100))}%`);
+          status(
+            t("statusDownloading", [
+              String(Math.min(99, Math.round((received / contentLength) * 100))),
+            ])
+          );
         } else {
-          status(`Downloading PDF… ${(received / 1024 / 1024).toFixed(1)} MB`);
+          status(t("statusDownloadingMb", [(received / 1024 / 1024).toFixed(1)]));
         }
       }
 
       const bytes = new Uint8Array(received);
       let pos = 0;
-      for (const chunk of chunks) { bytes.set(chunk, pos); pos += chunk.length; }
+      for (const chunk of chunks) {
+        bytes.set(chunk, pos);
+        pos += chunk.length;
+      }
 
       let binary = "";
       for (let i = 0; i < bytes.length; i += 8192) {
@@ -387,6 +542,8 @@ async function init() {
       }
       startProgress();
       startWatchdog();
+      activeController = null;
+      convertPhase = true;
       chrome.runtime.sendMessage({
         target: "offscreen",
         type: "convert",
@@ -394,14 +551,19 @@ async function init() {
         filename: `${ensureValidStem(displayStem)}.md`,
       });
     } catch (e) {
+      if (userCancelled) return;
       stopProgress();
-      status(`Error: ${e.message}`);
+      errStatus(e.message);
       setConverting(false);
     }
   });
 
+  $("cancel").addEventListener("click", cancelConversion);
+
   $("download").addEventListener("click", downloadResult);
   $("copy").addEventListener("click", (e) => copyResult(e.currentTarget));
+  $("format").addEventListener("change", updatePreview);
+  $("toc").addEventListener("change", updatePreview);
 }
 
 init();

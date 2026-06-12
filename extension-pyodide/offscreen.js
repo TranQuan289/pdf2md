@@ -13,6 +13,8 @@ let pyodide = null;
 let ready = false;
 let idleTimer = null;
 
+const t = (k) => chrome.i18n.getMessage(k);
+
 function broadcast(msg) {
   chrome.runtime.sendMessage(msg).catch(() => {});
 }
@@ -24,20 +26,31 @@ function scheduleIdleTeardown() {
   }, IDLE_TEARDOWN_MS);
 }
 
+// A conversion is active work — the idle timer must not fire mid-run and
+// close the document before the result is delivered.
+function cancelIdleTeardown() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
 async function init() {
   const t0 = performance.now();
   try {
-    broadcast({ target: "popup", type: "progress", message: "Loading Python runtime…" });
+    broadcast({ target: "popup", type: "progress", message: t("ofsLoadingRuntime") });
     pyodide = await loadPyodide({
       indexURL: getPyodideIndexURL(),
       fullStdLib: false,
     });
 
-    broadcast({ target: "popup", type: "progress", message: "Loading PDF libraries…" });
+    broadcast({ target: "popup", type: "progress", message: t("ofsLoadingLibs") });
     await pyodide.loadPackage(PYODIDE_PACKAGES);
 
-    broadcast({ target: "popup", type: "progress", message: "Installing PDF parsers…" });
-    try { pyodide.FS.mkdirTree(WHEELS_EMFS_DIR); } catch (_) {}
+    broadcast({ target: "popup", type: "progress", message: t("ofsInstalling") });
+    try {
+      pyodide.FS.mkdirTree(WHEELS_EMFS_DIR);
+    } catch (_) {}
     const emfsPaths = [];
     for (const w of CUSTOM_WHEELS) {
       const fname = w.split("/").pop();
@@ -51,7 +64,7 @@ import micropip
 await micropip.install(list(_wheels), deps=False)
 `);
 
-    broadcast({ target: "popup", type: "progress", message: "Almost ready…" });
+    broadcast({ target: "popup", type: "progress", message: t("ofsAlmostReady") });
     const code = await fetch(getConverterURL()).then((r) => r.text());
     pyodide.runPython(code);
 
@@ -63,13 +76,13 @@ await micropip.install(list(_wheels), deps=False)
     const msg = String(e?.message || e || "");
     let hint;
     if (/memory|oom/i.test(msg)) {
-      hint = "Not enough memory to load Python runtime — try closing other tabs.";
+      hint = t("ofsErrMemory");
     } else if (/wasm/i.test(msg)) {
-      hint = "WebAssembly failed — Chrome 116+ required. Please update your browser.";
+      hint = t("ofsErrWasm");
     } else if (/fetch|load|network/i.test(msg)) {
-      hint = "Failed to load required files — the extension may be corrupted. Try reinstalling.";
+      hint = t("ofsErrLoad");
     } else {
-      hint = "Failed to start Python runtime — try reloading the extension.";
+      hint = t("ofsErrStart");
     }
     broadcast({ target: "popup", type: "error", message: hint });
   }
@@ -85,32 +98,47 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "convert") {
     if (!ready) {
-      broadcast({ target: "popup", type: "error", message: "Not ready yet — please wait." });
+      broadcast({ target: "popup", type: "error", message: t("ofsNotReady") });
       return false;
     }
+    cancelIdleTeardown();
     (async () => {
       let data;
       try {
         data = Uint8Array.from(atob(msg.pdfBase64), (c) => c.charCodeAt(0));
       } catch (_) {
-        broadcast({ target: "popup", type: "error", message: "Internal transfer error — please retry." });
+        broadcast({ target: "popup", type: "error", message: t("ofsTransferErr") });
+        scheduleIdleTeardown();
         return;
       }
       try {
         pyodide.globals.set("_pdf_bytes", data);
-        const result = pyodide
-          .runPython("convert(bytes(_pdf_bytes))")
-          .toJs({ dict_converter: Object.fromEntries });
-        pyodide.globals.delete("_pdf_bytes");
+        let result;
+        try {
+          result = pyodide
+            .runPython("convert(bytes(_pdf_bytes))")
+            .toJs({ dict_converter: Object.fromEntries });
+        } finally {
+          pyodide.globals.delete("_pdf_bytes");
+        }
 
         const popupHandled = await new Promise((resolve) => {
           chrome.runtime.sendMessage(
-            { target: "popup", type: "result", markdown: result.markdown, filename: msg.filename, pages: result.pages, tables: result.tables, warnings: result.warnings },
+            {
+              target: "popup",
+              type: "result",
+              markdown: result.markdown,
+              filename: msg.filename,
+              pages: result.pages,
+              tables: result.tables,
+              warnings: result.warnings,
+              textChars: result.text_chars,
+            },
             (resp) => resolve(!chrome.runtime.lastError && resp?.ok)
           );
         });
 
-        if (!popupHandled) {
+        if (!popupHandled && result.markdown.trim()) {
           const bytes = new TextEncoder().encode(result.markdown);
           const bin = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
           chrome.runtime.sendMessage({
@@ -125,17 +153,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const raw = String(e?.message || e || "");
         let errMsg;
         if (/PDFEncryption|password/i.test(raw)) {
-          errMsg = "This PDF is password-protected. Remove the password first, then retry.";
+          errMsg = t("ofsErrEncrypted");
         } else if (/PdfReadError|PDFSyntax|PdfStreamError|invalid pdf/i.test(raw)) {
-          errMsg = "Cannot read this PDF — file may be corrupted. Try re-downloading it.";
+          errMsg = t("ofsErrCorrupted");
         } else if (/MemoryError|oom/i.test(raw)) {
-          errMsg = "Not enough memory — try a smaller PDF (recommended: under 50 pages).";
+          errMsg = t("ofsErrOom");
         } else if (/TypeError|AttributeError|KeyError/i.test(raw)) {
-          errMsg = "Unsupported PDF format — conversion failed.";
+          errMsg = t("ofsErrUnsupported");
         } else {
-          errMsg = "Conversion failed — unsupported or damaged PDF.";
+          errMsg = t("ofsErrGeneric");
         }
         broadcast({ target: "popup", type: "error", message: errMsg });
+        scheduleIdleTeardown();
       }
     })();
     return false;

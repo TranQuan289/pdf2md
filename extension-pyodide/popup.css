@@ -1,4 +1,8 @@
-* { box-sizing: border-box; margin: 0; padding: 0; }
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
 
 body {
   width: 340px;
@@ -24,7 +28,7 @@ header h1 {
 
 .badge {
   font-size: 9px;
-  background: rgba(255,255,255,0.25);
+  background: rgba(255, 255, 255, 0.25);
   padding: 2px 6px;
   border-radius: 4px;
   font-weight: 500;
@@ -37,7 +41,9 @@ header .tag {
   margin-top: 2px;
 }
 
-main { padding: 14px 16px; }
+main {
+  padding: 14px 16px;
+}
 
 #info {
   background: white;
@@ -54,9 +60,18 @@ main { padding: 14px 16px; }
   margin-bottom: 4px;
 }
 
-.row:last-child { margin-bottom: 0; }
-.label { color: #6b7280; flex-shrink: 0; }
-#filename, #status { word-break: break-all; flex: 1; }
+.row:last-child {
+  margin-bottom: 0;
+}
+.label {
+  color: #6b7280;
+  flex-shrink: 0;
+}
+#filename,
+#status {
+  word-break: break-all;
+  flex: 1;
+}
 
 .hint {
   font-size: 11px;
@@ -90,11 +105,20 @@ main { padding: 14px 16px; }
   will-change: transform;
 }
 @keyframes bar-slide {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(310%); }
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bar-fill { animation: none; transform: none; width: 100%; opacity: 0.6; }
+  .bar-fill {
+    animation: none;
+    transform: none;
+    width: 100%;
+    opacity: 0.6;
+  }
 }
 
 button {
@@ -110,18 +134,34 @@ button {
   transition: background 0.15s;
 }
 
-button:hover:not(:disabled) { background: #0284c7; }
-button:disabled { background: #d1d5db; cursor: not-allowed; }
-button:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+button:hover:not(:disabled) {
+  background: #0284c7;
+}
+button:disabled {
+  background: #d1d5db;
+  cursor: not-allowed;
+}
+button:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
 
 button.secondary {
   background: #f1f5f9;
   color: #0f172a;
   border: 1px solid #cbd5e1;
 }
-button.secondary:hover:not(:disabled) { background: #e2e8f0; }
+button.secondary:hover:not(:disabled) {
+  background: #e2e8f0;
+}
 
-#result { margin-top: 12px; }
+#cancel {
+  margin-top: 8px;
+}
+
+#result {
+  margin-top: 12px;
+}
 #preview {
   max-height: 160px;
   overflow: auto;
@@ -137,7 +177,36 @@ button.secondary:hover:not(:disabled) { background: #e2e8f0; }
   color: #334155;
   margin-bottom: 10px;
 }
-.actions { display: flex; gap: 8px; }
+.opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #475569;
+}
+.opt select {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: white;
+  color: inherit;
+  font-size: 12px;
+}
+.opt input[type="checkbox"] {
+  accent-color: #6366f1;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
 
 footer {
   border-top: 1px solid #e5e5e5;
@@ -147,19 +216,60 @@ footer {
   text-align: center;
 }
 
-footer strong { color: #0ea5e9; }
+footer strong {
+  color: #0ea5e9;
+}
 
-footer a { color: inherit; text-decoration: none; }
-footer a:hover { text-decoration: none; }
+footer a {
+  color: inherit;
+  text-decoration: none;
+}
+footer a:hover {
+  text-decoration: none;
+}
 
 @media (prefers-color-scheme: dark) {
-  body { background: #0f172a; color: #e2e8f0; }
-  #info, #preview { background: #1e293b; border-color: #334155; }
-  .label, .hint { color: #94a3b8; }
-  #preview { color: #cbd5e1; }
-  .bar { background: #334155; }
-  button.secondary { background: #1e293b; color: #e2e8f0; border-color: #475569; }
-  button.secondary:hover:not(:disabled) { background: #334155; }
-  button:disabled { background: #475569; color: #94a3b8; }
-  footer { border-color: #334155; color: #94a3b8; }
+  body {
+    background: #0f172a;
+    color: #e2e8f0;
+  }
+  #info,
+  #preview {
+    background: #1e293b;
+    border-color: #334155;
+  }
+  .label,
+  .hint {
+    color: #94a3b8;
+  }
+  #preview {
+    color: #cbd5e1;
+  }
+  .bar {
+    background: #334155;
+  }
+  button.secondary {
+    background: #1e293b;
+    color: #e2e8f0;
+    border-color: #475569;
+  }
+  button.secondary:hover:not(:disabled) {
+    background: #334155;
+  }
+  button:disabled {
+    background: #475569;
+    color: #94a3b8;
+  }
+  .opt {
+    color: #94a3b8;
+  }
+  .opt select {
+    background: #1e293b;
+    color: #e2e8f0;
+    border-color: #475569;
+  }
+  footer {
+    border-color: #334155;
+    color: #94a3b8;
+  }
 }

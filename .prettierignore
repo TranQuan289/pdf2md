@@ -1,0 +1,4 @@
+extension-pyodide/lib/
+node_modules/
+coverage/
+store-assets/

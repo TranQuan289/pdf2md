@@ -118,6 +118,73 @@ describe("scheduleFirstTimeHint", () => {
   });
 });
 
+// ─── Convert watchdog ─────────────────────────────────────────────────────────
+// On timeout the stuck Python run keeps the offscreen runtime unusable, so the
+// watchdog must restart it like a cancel (close + ensure + relock the button)
+// and flag userCancelled so a stale result can't land on the UI.
+describe("convert watchdog", () => {
+  beforeEach(() => {
+    setupDOM();
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const CONVERT_TIMEOUT_MS = 120_000;
+
+  function simulateWatchdog(state) {
+    return setTimeout(() => {
+      state.userCancelled = true;
+      state.convertPhase = false;
+      chrome.runtime.sendMessage({ type: "close-offscreen" });
+      chrome.runtime.sendMessage({ type: "ensure-offscreen" });
+      const btn = document.getElementById("convert");
+      btn.disabled = true;
+      btn.setAttribute("aria-disabled", "true");
+    }, CONVERT_TIMEOUT_MS);
+  }
+
+  it("restarts the offscreen document and relocks the button on timeout", () => {
+    const state = { userCancelled: false, convertPhase: true };
+    simulateWatchdog(state);
+
+    vi.advanceTimersByTime(CONVERT_TIMEOUT_MS - 1);
+    expect(chromeMock.runtime.sendMessage).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({ type: "close-offscreen" });
+    expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({ type: "ensure-offscreen" });
+    expect(state.userCancelled).toBe(true);
+    expect(document.getElementById("convert").disabled).toBe(true);
+  });
+
+  it("a result arriving after timeout is dropped (userCancelled guard)", () => {
+    const state = { userCancelled: false, convertPhase: true };
+    simulateWatchdog(state);
+    vi.advanceTimersByTime(CONVERT_TIMEOUT_MS);
+
+    // Mirrors the "result" branch of the popup message handler.
+    let handled = false;
+    if (!state.userCancelled) handled = true;
+    expect(handled).toBe(false);
+  });
+
+  it("does not fire when cleared before the deadline (conversion finished)", () => {
+    const state = { userCancelled: false, convertPhase: true };
+    const timer = simulateWatchdog(state);
+
+    vi.advanceTimersByTime(CONVERT_TIMEOUT_MS - 1);
+    clearTimeout(timer);
+    vi.advanceTimersByTime(CONVERT_TIMEOUT_MS);
+
+    expect(chromeMock.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(state.userCancelled).toBe(false);
+  });
+});
+
 // ─── Message handler: "ready" ────────────────────────────────────────────────
 describe("message handler: ready", () => {
   beforeEach(() => {
@@ -154,7 +221,6 @@ describe("message handler: ready", () => {
       "Loading PDF libraries…",
       "Installing PDF parsers…",
       "Almost ready…",
-      "Restoring Python session…",
     ];
 
     for (const msg of messages) {
@@ -267,7 +333,7 @@ describe("status display — regression", () => {
     expect(hintEl.textContent).toBe("");
   });
 
-  it("warm restore: hint fires after 3s but not if restore finishes before that", () => {
+  it("fast load: hint is suppressed when runtime becomes ready before 3s", () => {
     const hintEl = document.getElementById("hint");
     const ref = { value: false };
 
@@ -277,7 +343,7 @@ describe("status display — regression", () => {
       }
     }, 3000);
 
-    // Warm restore completes at 800ms
+    // Runtime becomes ready at 800ms (e.g. already-warm offscreen)
     vi.advanceTimersByTime(800);
     ref.value = true;
 

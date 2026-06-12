@@ -1,6 +1,6 @@
 {
   "name": "pdf-to-md",
-  "version": "1.0.0",
+  "version": "0.1.5",
   "description": "Convert any PDF tab to Markdown, entirely inside your browser.   Chuyển đổi PDF sang Markdown ngay trong trình duyệt, không cần server.",
   "main": "index.js",
   "directories": {
@@ -12,8 +12,16 @@
     "test:coverage": "vitest run --coverage",
     "test:py": "pytest tests/test_converter.py -q",
     "test:all": "vitest run && npm run test:py",
+    "lint": "eslint extension-pyodide scripts tests eslint.config.js",
+    "format": "prettier --write \"**/*.{js,mjs,json,md,css,html}\"",
+    "format:check": "prettier --check \"extension-pyodide/**/*.{js,css,html}\" \"tests/**/*.js\" \"scripts/**/*.mjs\"",
+    "build:zip": "cd extension-pyodide && zip -r \"../pdf-to-md-v$(node -p \"require('../package.json').version\").zip\" . -x '*/pillow-*.whl' -x '.DS_Store' -x '*/.DS_Store'",
     "icons": "python3 extension-pyodide/icons/make_icons.py",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "prepare": "simple-git-hooks || true"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npm run lint && npm test"
   },
   "repository": {
     "type": "git",
@@ -28,8 +36,13 @@
   },
   "homepage": "https://github.com/TranQuan289/pdf2md#readme",
   "devDependencies": {
+    "@eslint/js": "^9.16.0",
     "@vitest/coverage-v8": "^4.1.6",
+    "eslint": "^9.16.0",
+    "globals": "^15.13.0",
     "jsdom": "^29.1.1",
+    "prettier": "^3.4.2",
+    "simple-git-hooks": "^2.11.1",
     "vitest": "^4.1.6"
   }
 }

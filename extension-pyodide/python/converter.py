@@ -116,7 +116,8 @@ def _wrap_run(text, key):
             elif italic:
                 core = f"*{core}*"
         if uri:
-            u = uri.replace("(", "%28").replace(")", "%29").replace(" ", "%20")
+            u = (uri.replace("(", "%28").replace(")", "%29").replace(" ", "%20")
+                 .replace("<", "%3C").replace(">", "%3E"))
             core = f"[{core}]({u})"
     return lead + core + trail
 
@@ -153,7 +154,10 @@ def _content_chars(chars, text, start):
 
 
 def _tag_hyperlinks(chars, page):
-    """Annotate chars whose centre falls inside a hyperlink rect with `_uri`."""
+    """Annotate chars whose centre falls inside a hyperlink rect with `_uri`.
+    Centre-point matching (not bbox overlap) deliberately excludes a glyph
+    that only grazes the rect edge — e.g. trailing punctuation after a link —
+    so it stays outside the link text."""
     try:
         links = [lk for lk in (page.hyperlinks or []) if lk.get("uri")]
     except Exception:
@@ -236,15 +240,17 @@ def _filter_vertical_chars(chars, page_height, x_tol=3, min_column=5,
     if not chars or page_height <= 0:
         return chars
     groups = []
-    for c in chars:
-        placed = False
-        for g in groups:
-            if abs(c["x0"] - g[0]["x0"]) <= x_tol:
-                g.append(c)
-                placed = True
-                break
-        if not placed:
+    for c in sorted(chars, key=lambda ch: ch["x0"]):
+        if groups and abs(c["x0"] - groups[-1][0]["x0"]) <= x_tol:
+            groups[-1].append(c)
+        else:
             groups.append([c])
+
+    # Bucket chars by integer Y so the neighbor scan below only touches the
+    # few rows around each candidate instead of the whole page.
+    by_row = {}
+    for c in chars:
+        by_row.setdefault(int(c["top"]), []).append(c)
 
     threshold = page_height * min_y_span_ratio
     bad = set()
@@ -256,16 +262,20 @@ def _filter_vertical_chars(chars, page_height, x_tol=3, min_column=5,
             continue
         for vc in g:
             has_neighbor = False
-            for other in chars:
-                if other is vc:
-                    continue
-                if abs(other["top"] - vc["top"]) > 2:
-                    continue
-                dx = abs(other["x0"] - vc["x0"])
-                if dx <= x_tol or dx > isolation_radius:
-                    continue
-                has_neighbor = True
-                break
+            base = int(vc["top"])
+            for row in range(base - 3, base + 4):
+                for other in by_row.get(row, ()):
+                    if other is vc:
+                        continue
+                    if abs(other["top"] - vc["top"]) > 2:
+                        continue
+                    dx = abs(other["x0"] - vc["x0"])
+                    if dx <= x_tol or dx > isolation_radius:
+                        continue
+                    has_neighbor = True
+                    break
+                if has_neighbor:
+                    break
             if not has_neighbor:
                 bad.add(id(vc))
     if not bad:
@@ -1483,11 +1493,16 @@ def convert(pdf_bytes):
         out = _dedupe_consecutive_headings(out)
         markdown = "\n".join(out).rstrip() + "\n"
         markdown = _merge_continuation_tables(markdown)
+        # Count of glyphs with actual text content. Zero across all pages means
+        # the PDF carries no extractable text (scanned / image-only) — the UI
+        # uses this to warn instead of presenting an empty result as success.
+        text_chars = sum(1 for c in all_chars if (c.get("text") or "").strip())
         return {
             "markdown": markdown,
             "pages": len(pages_data),
             "tables": total_tables,
             "warnings": len(_WARNINGS),
+            "text_chars": text_chars,
         }
     finally:
         pdf.close()

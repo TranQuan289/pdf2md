@@ -14,8 +14,12 @@ const chromeMock = {
   },
   offscreen: {
     hasDocument: vi.fn(async () => offscreenDocs.has),
-    createDocument: vi.fn(async () => { offscreenDocs.has = true; }),
-    closeDocument: vi.fn(async () => { offscreenDocs.has = false; }),
+    createDocument: vi.fn(async () => {
+      offscreenDocs.has = true;
+    }),
+    closeDocument: vi.fn(async () => {
+      offscreenDocs.has = false;
+    }),
   },
   storage: {
     local: {

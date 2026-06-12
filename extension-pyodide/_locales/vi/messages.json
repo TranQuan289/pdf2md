@@ -1,0 +1,85 @@
+{
+  "appDesc": {
+    "message": "Chuyển mọi tab PDF sang Markdown — 100% cục bộ, không tải lên, không máy chủ. Tệp của bạn không rời khỏi trình duyệt."
+  },
+  "tagline": { "message": "Chạy 100% cục bộ · Không tải lên · Tệp của bạn được giữ riêng tư" },
+  "labelFile": { "message": "Tệp:" },
+  "labelStatus": { "message": "Trạng thái:" },
+  "convertButton": { "message": "Chuyển sang .md" },
+  "cancelButton": { "message": "Hủy" },
+  "downloadButton": { "message": "Tải xuống" },
+  "copyButton": { "message": "Sao chép" },
+  "labelFormat": { "message": "Định dạng:" },
+  "optMd": { "message": "Markdown (.md)" },
+  "optJson": { "message": "JSON (.json)" },
+  "optHtml": { "message": "HTML (.html)" },
+  "tocCheckbox": { "message": "Thêm mục lục" },
+  "tocHeading": { "message": "Mục lục" },
+  "copyDone": { "message": "Đã sao chép!" },
+  "previewAria": { "message": "Xem trước Markdown" },
+  "statusLoading": { "message": "Đang tải…" },
+  "statusReady": { "message": "Sẵn sàng." },
+  "statusConverting": { "message": "Đang chuyển đổi…" },
+  "statusCancelled": { "message": "Đã hủy." },
+  "statusCancelledReloading": { "message": "Đã hủy — đang tải lại bộ chuyển đổi…" },
+  "filenamePending": { "message": "(tự nhận diện sau khi tải)" },
+  "filenameFallback": { "message": "tai-lieu" },
+  "hintFirstUse": { "message": "Đang tải bộ chuyển đổi PDF (chỉ lần đầu, ~5 giây)…" },
+  "hintReloading": { "message": "Đang tải lại bộ chuyển đổi PDF (~5 giây)…" },
+  "statusDownloading": {
+    "message": "Đang tải PDF… $PERCENT$%",
+    "placeholders": { "percent": { "content": "$1" } }
+  },
+  "statusDownloadingMb": {
+    "message": "Đang tải PDF… $MB$ MB",
+    "placeholders": { "mb": { "content": "$1" } }
+  },
+  "statusDone": {
+    "message": "Xong — $PAGES$ trang, $TABLES$ bảng, $CHARS$ ký tự$WARN$.",
+    "placeholders": {
+      "pages": { "content": "$1" },
+      "tables": { "content": "$2" },
+      "chars": { "content": "$3" },
+      "warn": { "content": "$4" }
+    }
+  },
+  "statusWarnSuffix": {
+    "message": " · $COUNT$ phần có thể chưa đầy đủ",
+    "placeholders": { "count": { "content": "$1" } }
+  },
+  "errorPrefix": {
+    "message": "Lỗi: $MSG$",
+    "placeholders": { "msg": { "content": "$1" } }
+  },
+  "errScanned": { "message": "Đây có vẻ là PDF scan hoặc chỉ có ảnh — không trích được văn bản. Chưa hỗ trợ OCR." },
+  "errCopyFailed": { "message": "Sao chép thất bại — hãy chọn văn bản xem trước và sao chép thủ công." },
+  "errTooLong": { "message": "Chuyển đổi quá lâu — hãy thử PDF nhỏ hơn rồi tải lại." },
+  "errNoTabAccess": { "message": "Không truy cập được tab này. Nếu mở PDF cục bộ, hãy bật \"Cho phép truy cập URL tệp\": chrome://extensions → PDF to MD → Chi tiết." },
+  "errNotPdf": { "message": "Tab hiện tại không phải PDF." },
+  "errDownloadTimeout": { "message": "Tải xuống quá hạn — PDF có thể quá lớn hoặc kết nối quá chậm." },
+  "errFileAccess": { "message": "Hãy bật \"Cho phép truy cập URL tệp\": chrome://extensions → PDF to MD → Chi tiết." },
+  "errNetwork": { "message": "Lỗi mạng — kiểm tra kết nối rồi thử lại." },
+  "err401": { "message": "PDF này cần đăng nhập — hãy mở trong tab trước rồi thử lại." },
+  "err403": { "message": "Bị từ chối truy cập — máy chủ không cho tải PDF này." },
+  "err404": { "message": "Không tìm thấy PDF — liên kết có thể đã hỏng." },
+  "err429": { "message": "Quá nhiều yêu cầu — hãy đợi một lát rồi thử lại." },
+  "errHttpStatus": {
+    "message": "Máy chủ trả về HTTP $STATUS$.",
+    "placeholders": { "status": { "content": "$1" } }
+  },
+  "ofsLoadingRuntime": { "message": "Đang tải môi trường Python…" },
+  "ofsLoadingLibs": { "message": "Đang tải thư viện PDF…" },
+  "ofsInstalling": { "message": "Đang cài bộ phân tích PDF…" },
+  "ofsAlmostReady": { "message": "Sắp xong…" },
+  "ofsErrMemory": { "message": "Không đủ bộ nhớ để tải môi trường Python — hãy đóng bớt tab." },
+  "ofsErrWasm": { "message": "WebAssembly lỗi — cần Chrome 116+. Hãy cập nhật trình duyệt." },
+  "ofsErrLoad": { "message": "Không tải được tệp cần thiết — tiện ích có thể bị hỏng. Hãy cài lại." },
+  "ofsErrStart": { "message": "Không khởi động được môi trường Python — hãy tải lại tiện ích." },
+  "ofsNotReady": { "message": "Chưa sẵn sàng — vui lòng đợi." },
+  "ofsTransferErr": { "message": "Lỗi truyền nội bộ — vui lòng thử lại." },
+  "ofsErrEncrypted": { "message": "PDF này được bảo vệ bằng mật khẩu. Hãy gỡ mật khẩu rồi thử lại." },
+  "ofsErrCorrupted": { "message": "Không đọc được PDF — tệp có thể bị hỏng. Hãy tải lại." },
+  "ofsErrOom": { "message": "Không đủ bộ nhớ — hãy thử PDF nhỏ hơn (khuyến nghị: dưới 50 trang)." },
+  "ofsErrUnsupported": { "message": "Định dạng PDF không hỗ trợ — chuyển đổi thất bại." },
+  "ofsErrGeneric": { "message": "Chuyển đổi thất bại — PDF không hỗ trợ hoặc bị hỏng." }
+}
