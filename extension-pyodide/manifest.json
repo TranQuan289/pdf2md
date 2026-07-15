@@ -2,11 +2,10 @@
   "manifest_version": 3,
   "name": "PDF to MD",
   "short_name": "PDF to MD",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "default_locale": "en",
   "description": "__MSG_appDesc__",
   "author": "Trần Quân",
-  "homepage_url": "https://github.com/TranQuan289/pdf2md",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "offscreen", "downloads", "storage"],
   "background": {
