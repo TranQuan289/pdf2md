@@ -24,8 +24,10 @@
   "statusCancelledReloading": { "message": "Đã hủy — đang tải lại bộ chuyển đổi…" },
   "filenamePending": { "message": "(tự nhận diện sau khi tải)" },
   "filenameFallback": { "message": "tai-lieu" },
-  "hintFirstUse": { "message": "Đang tải bộ chuyển đổi PDF (chỉ lần đầu, ~5 giây)…" },
-  "hintReloading": { "message": "Đang tải lại bộ chuyển đổi PDF (~5 giây)…" },
+  "hintFirstUse": {
+    "message": "Đang cài bộ chuyển đổi PDF — chỉ lần đầu. Máy chậm có thể lâu hơn một chút."
+  },
+  "hintReloading": { "message": "Đang tải lại bộ chuyển đổi PDF — có thể mất vài giây." },
   "statusDownloading": {
     "message": "Đang tải PDF… $PERCENT$%",
     "placeholders": { "percent": { "content": "$1" } }
@@ -51,14 +53,27 @@
     "message": "Lỗi: $MSG$",
     "placeholders": { "msg": { "content": "$1" } }
   },
-  "errScanned": { "message": "Đây có vẻ là PDF scan hoặc chỉ có ảnh — không trích được văn bản. Chưa hỗ trợ OCR." },
-  "errCopyFailed": { "message": "Sao chép thất bại — hãy chọn văn bản xem trước và sao chép thủ công." },
+  "errScanned": {
+    "message": "Đây có vẻ là PDF scan hoặc chỉ có ảnh — không trích được văn bản. Chưa hỗ trợ OCR."
+  },
+  "errCopyFailed": {
+    "message": "Sao chép thất bại — hãy chọn văn bản xem trước và sao chép thủ công."
+  },
   "errTooLong": { "message": "Chuyển đổi quá lâu — hãy thử PDF nhỏ hơn rồi tải lại." },
-  "errNoTabAccess": { "message": "Không truy cập được tab này. Nếu mở PDF cục bộ, hãy bật \"Cho phép truy cập URL tệp\": chrome://extensions → PDF to MD → Chi tiết." },
+  "errNoTabAccess": {
+    "message": "Không truy cập được tab này. Nếu mở PDF cục bộ, hãy bật \"Cho phép truy cập URL tệp\": chrome://extensions → PDF to MD → Chi tiết."
+  },
   "errNotPdf": { "message": "Tab hiện tại không phải PDF." },
-  "errDownloadTimeout": { "message": "Tải xuống quá hạn — PDF có thể quá lớn hoặc kết nối quá chậm." },
-  "errFileAccess": { "message": "Hãy bật \"Cho phép truy cập URL tệp\": chrome://extensions → PDF to MD → Chi tiết." },
+  "errDownloadTimeout": {
+    "message": "Tải xuống quá hạn — PDF có thể quá lớn hoặc kết nối quá chậm."
+  },
+  "errFileAccess": {
+    "message": "Hãy bật \"Cho phép truy cập URL tệp\": chrome://extensions → PDF to MD → Chi tiết."
+  },
   "errNetwork": { "message": "Lỗi mạng — kiểm tra kết nối rồi thử lại." },
+  "errStoreFailed": {
+    "message": "Không chuẩn bị được PDF để chuyển đổi — có thể tệp quá lớn. Hãy thử tệp nhỏ hơn."
+  },
   "err401": { "message": "PDF này cần đăng nhập — hãy mở trong tab trước rồi thử lại." },
   "err403": { "message": "Bị từ chối truy cập — máy chủ không cho tải PDF này." },
   "err404": { "message": "Không tìm thấy PDF — liên kết có thể đã hỏng." },
@@ -73,11 +88,15 @@
   "ofsAlmostReady": { "message": "Sắp xong…" },
   "ofsErrMemory": { "message": "Không đủ bộ nhớ để tải môi trường Python — hãy đóng bớt tab." },
   "ofsErrWasm": { "message": "WebAssembly lỗi — cần Chrome 116+. Hãy cập nhật trình duyệt." },
-  "ofsErrLoad": { "message": "Không tải được tệp cần thiết — tiện ích có thể bị hỏng. Hãy cài lại." },
+  "ofsErrLoad": {
+    "message": "Không tải được tệp cần thiết — tiện ích có thể bị hỏng. Hãy cài lại."
+  },
   "ofsErrStart": { "message": "Không khởi động được môi trường Python — hãy tải lại tiện ích." },
   "ofsNotReady": { "message": "Chưa sẵn sàng — vui lòng đợi." },
   "ofsTransferErr": { "message": "Lỗi truyền nội bộ — vui lòng thử lại." },
-  "ofsErrEncrypted": { "message": "PDF này được bảo vệ bằng mật khẩu. Hãy gỡ mật khẩu rồi thử lại." },
+  "ofsErrEncrypted": {
+    "message": "PDF này được bảo vệ bằng mật khẩu. Hãy gỡ mật khẩu rồi thử lại."
+  },
   "ofsErrCorrupted": { "message": "Không đọc được PDF — tệp có thể bị hỏng. Hãy tải lại." },
   "ofsErrOom": { "message": "Không đủ bộ nhớ — hãy thử PDF nhỏ hơn (khuyến nghị: dưới 50 trang)." },
   "ofsErrUnsupported": { "message": "Định dạng PDF không hỗ trợ — chuyển đổi thất bại." },

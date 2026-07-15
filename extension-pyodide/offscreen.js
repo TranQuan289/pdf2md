@@ -1,33 +1,43 @@
-import { loadPyodide } from "./lib/pyodide/pyodide.mjs";
-import {
-  PYODIDE_PACKAGES,
-  CUSTOM_WHEELS,
-  WHEELS_EMFS_DIR,
-  IDLE_TEARDOWN_MS,
-  getURLBase,
-  getPyodideIndexURL,
-  getConverterURL,
-} from "./constants.js";
+import { IDLE_TEARDOWN_MS, getWorkerURL } from "./constants.js";
 
-let pyodide = null;
+// The offscreen document exists only to host a Web Worker (extensions can't
+// spawn workers from the service worker) and to bridge it to chrome.runtime.
+// Pyodide runs in the worker so its synchronous convert() never blocks this
+// main thread — the popup shares this renderer and would otherwise freeze, and
+// get-status must stay answerable mid-conversion.
+let worker = null;
 let ready = false;
+let converting = false;
+let loadPhase = null; // i18n KEY of the current load stage; popup localizes it
+// Completed outcome the popup hasn't consumed yet (popup was closed). A reopened
+// popup picks it up via get-status; idle teardown flushes a result to a download.
+let pendingResult = null;
 let idleTimer = null;
-
-const t = (k) => chrome.i18n.getMessage(k);
 
 function broadcast(msg) {
   chrome.runtime.sendMessage(msg).catch(() => {});
 }
 
+function flushDownload(p) {
+  if (!p || p.kind !== "result" || !p.markdown.trim()) return;
+  const bytes = new TextEncoder().encode(p.markdown);
+  const bin = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+  chrome.runtime.sendMessage({
+    type: "download",
+    url: `data:text/markdown;charset=utf-8;base64,${btoa(bin)}`,
+    filename: p.filename,
+  });
+}
+
 function scheduleIdleTeardown() {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
+    flushDownload(pendingResult);
+    pendingResult = null;
     chrome.runtime.sendMessage({ type: "close-offscreen" }).catch(() => {});
   }, IDLE_TEARDOWN_MS);
 }
 
-// A conversion is active work — the idle timer must not fire mid-run and
-// close the document before the result is delivered.
 function cancelIdleTeardown() {
   if (idleTimer) {
     clearTimeout(idleTimer);
@@ -35,142 +45,101 @@ function cancelIdleTeardown() {
   }
 }
 
-async function init() {
-  const t0 = performance.now();
-  try {
-    broadcast({ target: "popup", type: "progress", message: t("ofsLoadingRuntime") });
-    pyodide = await loadPyodide({
-      indexURL: getPyodideIndexURL(),
-      fullStdLib: false,
+// Deliver a terminal outcome to the popup; if it's closed (no ack), buffer it so
+// a reopened popup can pick it up, and re-arm the idle teardown.
+async function deliver(message) {
+  const popupHandled = await new Promise((resolve) => {
+    chrome.runtime.sendMessage(message, (resp) => {
+      const ok = message.type === "result" ? resp?.ok : true;
+      resolve(!chrome.runtime.lastError && ok);
     });
+  });
+  scheduleIdleTeardown();
+  return popupHandled;
+}
 
-    broadcast({ target: "popup", type: "progress", message: t("ofsLoadingLibs") });
-    await pyodide.loadPackage(PYODIDE_PACKAGES);
-
-    broadcast({ target: "popup", type: "progress", message: t("ofsInstalling") });
-    try {
-      pyodide.FS.mkdirTree(WHEELS_EMFS_DIR);
-    } catch (_) {}
-    const emfsPaths = [];
-    for (const w of CUSTOM_WHEELS) {
-      const fname = w.split("/").pop();
-      const buf = await fetch(getURLBase() + w).then((r) => r.arrayBuffer());
-      pyodide.FS.writeFile(`${WHEELS_EMFS_DIR}/${fname}`, new Uint8Array(buf));
-      emfsPaths.push(`emfs:${WHEELS_EMFS_DIR}/${fname}`);
+function handleWorkerMessage(msg) {
+  switch (msg.type) {
+    case "progress":
+      loadPhase = msg.key;
+      broadcast({ target: "popup", type: "progress", key: msg.key });
+      break;
+    case "ready":
+      ready = true;
+      loadPhase = null;
+      broadcast({ target: "popup", type: "ready" });
+      scheduleIdleTeardown();
+      break;
+    case "load-error":
+      loadPhase = null;
+      pendingResult = { kind: "error", key: msg.key };
+      broadcast({ target: "popup", type: "error", key: msg.key });
+      break;
+    case "result": {
+      converting = false;
+      const payload = {
+        markdown: msg.markdown,
+        filename: msg.filename,
+        pages: msg.pages,
+        tables: msg.tables,
+        warnings: msg.warnings,
+        textChars: msg.textChars,
+      };
+      deliver({ target: "popup", type: "result", ...payload }).then((handled) => {
+        pendingResult = handled ? null : { kind: "result", ...payload };
+      });
+      break;
     }
-    pyodide.globals.set("_wheels", emfsPaths);
-    await pyodide.runPythonAsync(`
-import micropip
-await micropip.install(list(_wheels), deps=False)
-`);
-
-    broadcast({ target: "popup", type: "progress", message: t("ofsAlmostReady") });
-    const code = await fetch(getConverterURL()).then((r) => r.text());
-    pyodide.runPython(code);
-
-    ready = true;
-    broadcast({ target: "popup", type: "ready" });
-    console.log(`[pyodide] loaded: ${(performance.now() - t0).toFixed(0)}ms`);
-    scheduleIdleTeardown();
-  } catch (e) {
-    const msg = String(e?.message || e || "");
-    let hint;
-    if (/memory|oom/i.test(msg)) {
-      hint = t("ofsErrMemory");
-    } else if (/wasm/i.test(msg)) {
-      hint = t("ofsErrWasm");
-    } else if (/fetch|load|network/i.test(msg)) {
-      hint = t("ofsErrLoad");
-    } else {
-      hint = t("ofsErrStart");
-    }
-    broadcast({ target: "popup", type: "error", message: hint });
+    case "convert-error":
+      converting = false;
+      deliver({ target: "popup", type: "error", key: msg.key }).then((handled) => {
+        if (!handled) pendingResult = { kind: "error", key: msg.key };
+      });
+      break;
   }
+}
+
+function ensureWorker() {
+  if (worker) return;
+  worker = new Worker(getWorkerURL(), { type: "module" });
+  worker.onmessage = (e) => handleWorkerMessage(e.data);
+  worker.onerror = () => {
+    if (ready) return; // a runtime error mid-convert surfaces via convert-error
+    loadPhase = null;
+    pendingResult = { kind: "error", key: "ofsErrStart" };
+    broadcast({ target: "popup", type: "error", key: "ofsErrStart" });
+  };
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.target !== "offscreen") return false;
 
   if (msg.type === "get-status") {
-    sendResponse({ ready });
+    sendResponse({ ready, converting, pending: pendingResult, loadPhase });
+    return false;
+  }
+
+  if (msg.type === "clear-pending") {
+    pendingResult = null;
+    sendResponse({ ok: true });
     return false;
   }
 
   if (msg.type === "convert") {
     if (!ready) {
-      broadcast({ target: "popup", type: "error", message: t("ofsNotReady") });
+      broadcast({ target: "popup", type: "error", key: "ofsNotReady" });
       return false;
     }
     cancelIdleTeardown();
-    (async () => {
-      let data;
-      try {
-        data = Uint8Array.from(atob(msg.pdfBase64), (c) => c.charCodeAt(0));
-      } catch (_) {
-        broadcast({ target: "popup", type: "error", message: t("ofsTransferErr") });
-        scheduleIdleTeardown();
-        return;
-      }
-      try {
-        pyodide.globals.set("_pdf_bytes", data);
-        let result;
-        try {
-          result = pyodide
-            .runPython("convert(bytes(_pdf_bytes))")
-            .toJs({ dict_converter: Object.fromEntries });
-        } finally {
-          pyodide.globals.delete("_pdf_bytes");
-        }
-
-        const popupHandled = await new Promise((resolve) => {
-          chrome.runtime.sendMessage(
-            {
-              target: "popup",
-              type: "result",
-              markdown: result.markdown,
-              filename: msg.filename,
-              pages: result.pages,
-              tables: result.tables,
-              warnings: result.warnings,
-              textChars: result.text_chars,
-            },
-            (resp) => resolve(!chrome.runtime.lastError && resp?.ok)
-          );
-        });
-
-        if (!popupHandled && result.markdown.trim()) {
-          const bytes = new TextEncoder().encode(result.markdown);
-          const bin = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
-          chrome.runtime.sendMessage({
-            type: "download",
-            url: `data:text/markdown;charset=utf-8;base64,${btoa(bin)}`,
-            filename: msg.filename,
-          });
-        }
-
-        scheduleIdleTeardown();
-      } catch (e) {
-        const raw = String(e?.message || e || "");
-        let errMsg;
-        if (/PDFEncryption|password/i.test(raw)) {
-          errMsg = t("ofsErrEncrypted");
-        } else if (/PdfReadError|PDFSyntax|PdfStreamError|invalid pdf/i.test(raw)) {
-          errMsg = t("ofsErrCorrupted");
-        } else if (/MemoryError|oom/i.test(raw)) {
-          errMsg = t("ofsErrOom");
-        } else if (/TypeError|AttributeError|KeyError/i.test(raw)) {
-          errMsg = t("ofsErrUnsupported");
-        } else {
-          errMsg = t("ofsErrGeneric");
-        }
-        broadcast({ target: "popup", type: "error", message: errMsg });
-        scheduleIdleTeardown();
-      }
-    })();
+    pendingResult = null;
+    converting = true;
+    // Bytes travel via IndexedDB (popup → worker); only the filename comes over
+    // chrome.runtime, so nothing here can hit the 64 MiB message cap.
+    worker.postMessage({ type: "convert", filename: msg.filename });
     return false;
   }
 
   return false;
 });
 
-init();
+ensureWorker();

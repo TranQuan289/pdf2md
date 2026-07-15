@@ -1,9 +1,10 @@
 import { STORAGE_KEY_HAS_USED } from "./constants.js";
 import { buildToc, mdToHtml, mdToJson } from "./export.js";
+import { idbPut, idbDelete, PDF_KEY } from "./idb.js";
 
 const $ = (id) => document.getElementById(id);
 const status = (msg) => ($("status").textContent = msg);
-const t = (k, subs) => chrome.i18n.getMessage(k, subs);
+const t = (k, subs) => (chrome.i18n ? chrome.i18n.getMessage(k, subs) : k);
 const errStatus = (m) => status(t("errorPrefix", [m]));
 const PDF_RE = /\.pdf(?:[?#]|$)/i;
 
@@ -72,7 +73,7 @@ function restartOffscreen(message) {
 // Recovers the popup if conversion never returns. The stuck Python run keeps
 // the offscreen runtime unusable, so restart it like a cancel — otherwise a
 // stale result could land on an unlocked UI or a retry would queue behind it.
-function startWatchdog() {
+function startWatchdog(ms = CONVERT_TIMEOUT_MS) {
   clearWatchdog();
   convertWatchdog = setTimeout(() => {
     userCancelled = true;
@@ -81,7 +82,7 @@ function startWatchdog() {
     stopProgress();
     setConverting(false);
     restartOffscreen(t("errTooLong"));
-  }, CONVERT_TIMEOUT_MS);
+  }, ms);
 }
 
 async function scheduleFirstTimeHint() {
@@ -139,6 +140,8 @@ function cancelConversion() {
   stopProgress();
   setConverting(false);
   if (wasConverting) {
+    // Drop the staged PDF in case the worker was torn down before reading it.
+    idbDelete(PDF_KEY).catch(() => {});
     restartOffscreen(t("statusCancelledReloading"));
   } else {
     status(t("statusCancelled"));
@@ -325,7 +328,16 @@ function handleResult({ markdown, filename, pages, tables, warnings, textChars }
   $("convert").hidden = true;
   $("result").hidden = false;
   updatePreview();
-  if (currentTabId) chrome.storage.session.remove(`stem_${currentTabId}`).catch(() => {});
+  if (currentTabId) {
+    chrome.storage.session.remove(`stem_${currentTabId}`).catch(() => {});
+    // Persist per-tab so the result survives closing the popup — reopening
+    // re-shows it (Download/Copy stay usable) instead of resetting to Ready.
+    chrome.storage.session
+      .set({
+        [`result_${currentTabId}`]: { markdown, filename, pages, tables, warnings, textChars },
+      })
+      .catch(() => {});
+  }
   setConverting(false);
   sendResponse({ ok: true });
 }
@@ -376,7 +388,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.target !== "popup") return false;
   switch (msg.type) {
     case "progress":
-      status(msg.message);
+      // Offscreen sends an i18n key (it can't localize itself); popup resolves it.
+      status(t(msg.key));
       break;
     case "ready":
       popupReady = true;
@@ -392,14 +405,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       handleResult(msg, sendResponse);
       return true;
     case "error":
-      if (userCancelled) break; // stray error from a cancelled run
+      if (userCancelled) {
+        sendResponse({ ok: true }); // stray error from a cancelled run
+        return true;
+      }
       clearWatchdog();
       convertPhase = false;
       activeController = null;
       stopProgress();
-      errStatus(msg.message);
+      errStatus(t(msg.key));
       if (converting) setConverting(false);
-      break;
+      sendResponse({ ok: true });
+      return true;
   }
   return false;
 });
@@ -445,27 +462,12 @@ async function init() {
 
   chrome.runtime.sendMessage({ type: "ensure-offscreen" });
 
-  try {
-    const resp = await chrome.runtime.sendMessage({ target: "offscreen", type: "get-status" });
-    if (resp?.ready) {
-      popupReady = true;
-      clearHint();
-      enableConvert();
-    } else {
-      status(t("statusLoading"));
-      showBar(true);
-      scheduleFirstTimeHint();
-    }
-  } catch {
-    status(t("statusLoading"));
-    showBar(true);
-    scheduleFirstTimeHint();
-  }
-
   $("convert").addEventListener("click", async () => {
     setConverting(true);
     userCancelled = false;
     convertPhase = false;
+    // Starting fresh — drop any persisted result for this tab.
+    if (currentTabId) chrome.storage.session.remove(`result_${currentTabId}`).catch(() => {});
     const controller = new AbortController();
     activeController = controller;
     const fetchTimeout = setTimeout(() => controller.abort(), 120_000);
@@ -536,18 +538,25 @@ async function init() {
         pos += chunk.length;
       }
 
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 8192) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-      }
       startProgress();
       startWatchdog();
       activeController = null;
       convertPhase = true;
+      // Hand the raw bytes to the worker via IndexedDB instead of a base64
+      // chrome.runtime message — the latter caps at 64 MiB (~48 MB PDF).
+      try {
+        await idbPut(PDF_KEY, bytes);
+      } catch (_) {
+        clearWatchdog();
+        convertPhase = false;
+        stopProgress();
+        errStatus(t("errStoreFailed"));
+        setConverting(false);
+        return;
+      }
       chrome.runtime.sendMessage({
         target: "offscreen",
         type: "convert",
-        pdfBase64: btoa(binary),
         filename: `${ensureValidStem(displayStem)}.md`,
       });
     } catch (e) {
@@ -564,6 +573,61 @@ async function init() {
   $("copy").addEventListener("click", (e) => copyResult(e.currentTarget));
   $("format").addEventListener("change", updatePreview);
   $("toc").addEventListener("change", updatePreview);
+
+  // A completed conversion for this tab persists across popup close — re-show it
+  // so Download/Copy stay available (cleared when a new conversion starts).
+  const savedKey = `result_${currentTabId}`;
+  const saved = (await chrome.storage.session.get(savedKey).catch(() => ({})))[savedKey];
+  if (saved?.markdown) {
+    popupReady = true;
+    clearHint();
+    handleResult(saved, () => {});
+    return;
+  }
+
+  // Re-sync with a conversion from a previous popup session. Pyodide runs in a
+  // worker, so the offscreen main thread answers get-status live even mid-run —
+  // no storage flag needed.
+  try {
+    const resp = await chrome.runtime.sendMessage({ target: "offscreen", type: "get-status" });
+    if (resultMarkdown) {
+      // A live "result" message already rendered during this reopen — keep it,
+      // don't let get-status clobber the UI back to "Ready".
+      popupReady = true;
+      clearHint();
+    } else if (resp?.converting) {
+      // Still converting in the worker — restore the UI and wait for the result.
+      popupReady = true;
+      userCancelled = false;
+      convertPhase = true;
+      clearHint();
+      setConverting(true);
+      startProgress();
+      startWatchdog();
+    } else if (resp?.pending) {
+      // Conversion finished while the popup was closed — show its buffered
+      // result/error instead of a stale "Ready", then release the buffer.
+      popupReady = true;
+      clearHint();
+      if (resp.pending.kind === "result") handleResult(resp.pending, () => {});
+      else errStatus(t(resp.pending.key));
+      chrome.runtime.sendMessage({ target: "offscreen", type: "clear-pending" });
+    } else if (resp?.ready) {
+      popupReady = true;
+      clearHint();
+      enableConvert();
+    } else {
+      // Show the real load stage if the offscreen is mid-load; the generic
+      // "Loading…" looks frozen during the long WASM/library steps.
+      status(resp?.loadPhase ? t(resp.loadPhase) : t("statusLoading"));
+      showBar(true);
+      scheduleFirstTimeHint();
+    }
+  } catch {
+    status(t("statusLoading"));
+    showBar(true);
+    scheduleFirstTimeHint();
+  }
 }
 
-init();
+init().catch(() => {});

@@ -17,6 +17,9 @@ export function getURLBase() {
 export function getOffscreenURL() {
   return chrome.runtime.getURL("offscreen.html");
 }
+export function getWorkerURL() {
+  return chrome.runtime.getURL("pyodide-worker.js");
+}
 export function getPyodideIndexURL() {
   return chrome.runtime.getURL("lib/pyodide/");
 }

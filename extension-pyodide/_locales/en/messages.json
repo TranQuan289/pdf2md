@@ -24,8 +24,10 @@
   "statusCancelledReloading": { "message": "Cancelled — reloading converter…" },
   "filenamePending": { "message": "(auto-detected after fetch)" },
   "filenameFallback": { "message": "document" },
-  "hintFirstUse": { "message": "Loading PDF converter (first use only, ~5s)…" },
-  "hintReloading": { "message": "Reloading PDF converter (~5s)…" },
+  "hintFirstUse": {
+    "message": "Setting up the PDF converter — first use only. Slower machines may take a bit longer."
+  },
+  "hintReloading": { "message": "Reloading the PDF converter — this can take a few seconds." },
   "statusDownloading": {
     "message": "Downloading PDF… $PERCENT$%",
     "placeholders": { "percent": { "content": "$1" } }
@@ -51,14 +53,25 @@
     "message": "Error: $MSG$",
     "placeholders": { "msg": { "content": "$1" } }
   },
-  "errScanned": { "message": "This looks like a scanned or image-only PDF — no text could be extracted. OCR isn't supported." },
+  "errScanned": {
+    "message": "This looks like a scanned or image-only PDF — no text could be extracted. OCR isn't supported."
+  },
   "errCopyFailed": { "message": "Copy failed — select the preview text and copy manually." },
   "errTooLong": { "message": "Conversion is taking too long — try a smaller PDF, then reload." },
-  "errNoTabAccess": { "message": "No access to this tab. If opening a local PDF, enable \"Allow access to file URLs\": chrome://extensions → PDF to MD → Details." },
+  "errNoTabAccess": {
+    "message": "No access to this tab. If opening a local PDF, enable \"Allow access to file URLs\": chrome://extensions → PDF to MD → Details."
+  },
   "errNotPdf": { "message": "Current tab is not a PDF." },
-  "errDownloadTimeout": { "message": "Download timed out — PDF may be too large or your connection too slow." },
-  "errFileAccess": { "message": "Enable \"Allow access to file URLs\": chrome://extensions → PDF to MD → Details." },
+  "errDownloadTimeout": {
+    "message": "Download timed out — PDF may be too large or your connection too slow."
+  },
+  "errFileAccess": {
+    "message": "Enable \"Allow access to file URLs\": chrome://extensions → PDF to MD → Details."
+  },
   "errNetwork": { "message": "Network error — check your connection and try again." },
+  "errStoreFailed": {
+    "message": "Couldn't stage the PDF for conversion — it may be too large. Try a smaller file."
+  },
   "err401": { "message": "This PDF requires login — open it in the tab first, then retry." },
   "err403": { "message": "Access denied — the server does not allow downloading this PDF." },
   "err404": { "message": "PDF not found — the link may be broken." },
@@ -71,15 +84,27 @@
   "ofsLoadingLibs": { "message": "Loading PDF libraries…" },
   "ofsInstalling": { "message": "Installing PDF parsers…" },
   "ofsAlmostReady": { "message": "Almost ready…" },
-  "ofsErrMemory": { "message": "Not enough memory to load Python runtime — try closing other tabs." },
-  "ofsErrWasm": { "message": "WebAssembly failed — Chrome 116+ required. Please update your browser." },
-  "ofsErrLoad": { "message": "Failed to load required files — the extension may be corrupted. Try reinstalling." },
+  "ofsErrMemory": {
+    "message": "Not enough memory to load Python runtime — try closing other tabs."
+  },
+  "ofsErrWasm": {
+    "message": "WebAssembly failed — Chrome 116+ required. Please update your browser."
+  },
+  "ofsErrLoad": {
+    "message": "Failed to load required files — the extension may be corrupted. Try reinstalling."
+  },
   "ofsErrStart": { "message": "Failed to start Python runtime — try reloading the extension." },
   "ofsNotReady": { "message": "Not ready yet — please wait." },
   "ofsTransferErr": { "message": "Internal transfer error — please retry." },
-  "ofsErrEncrypted": { "message": "This PDF is password-protected. Remove the password first, then retry." },
-  "ofsErrCorrupted": { "message": "Cannot read this PDF — file may be corrupted. Try re-downloading it." },
-  "ofsErrOom": { "message": "Not enough memory — try a smaller PDF (recommended: under 50 pages)." },
+  "ofsErrEncrypted": {
+    "message": "This PDF is password-protected. Remove the password first, then retry."
+  },
+  "ofsErrCorrupted": {
+    "message": "Cannot read this PDF — file may be corrupted. Try re-downloading it."
+  },
+  "ofsErrOom": {
+    "message": "Not enough memory — try a smaller PDF (recommended: under 50 pages)."
+  },
   "ofsErrUnsupported": { "message": "Unsupported PDF format — conversion failed." },
   "ofsErrGeneric": { "message": "Conversion failed — unsupported or damaged PDF." }
 }

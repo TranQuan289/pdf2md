@@ -31,9 +31,22 @@ async function maybePrewarmOffscreen() {
   }
 }
 
-chrome.runtime.onInstalled.addListener(maybePrewarmOffscreen);
+// Prewarm eagerly on install/update — installing a PDF converter implies intent
+// to use it, so pay the heavy WASM/library load in the background now instead of
+// at the user's first click. onStartup/SW-boot stay gated on prior use.
+chrome.runtime.onInstalled.addListener(() => ensureOffscreen());
 chrome.runtime.onStartup.addListener(maybePrewarmOffscreen);
 maybePrewarmOffscreen();
+
+// Prewarm when the user lands on a PDF tab, before they click the toolbar icon,
+// so the runtime is (often) ready by the time the popup opens. Cheap URL match
+// only — no HEAD fetch; ensureOffscreen is idempotent. url is present thanks to
+// the <all_urls> host permission (no "tabs" permission needed).
+const PDF_URL_RE = /\.pdf(?:[?#]|$)/i;
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  const url = changeInfo.url || (changeInfo.status === "complete" ? tab.url : "");
+  if (url && PDF_URL_RE.test(url)) ensureOffscreen();
+});
 
 let _nextFilename = null;
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
