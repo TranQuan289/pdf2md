@@ -1267,3 +1267,36 @@ def test_tc59_filter_vertical_chars():
     assert all(c not in kept for c in decoration)
     assert all(c in kept for c in paired)
     assert all(c in kept for c in prose)
+
+
+# ─── TC60: double-struck / duplicate-layer glyphs are de-duplicated ──────────
+def test_tc60_dedupe_double_struck_chars():
+    """TC60 — glyphs drawn twice (fake-bold / duplicated text layer) must not
+    yield doubled text ("HHeelllloo"), while genuinely repeated letters
+    ("ss", "ll", "ee") are preserved. The strike offset scales with font size,
+    so a large heading is doubled at a proportionally larger offset."""
+    def draw(c):
+        # Large heading, doubled at a 1.2 pt offset — a fixed 1 pt tolerance
+        # would miss this; the size-scaled tolerance must catch it.
+        c.setFont("Helvetica-Bold", 24)
+        c.drawString(72, 740, "JUNBI")
+        c.drawString(73.2, 740, "JUNBI")
+        c.setFont("Helvetica", 12)
+        # exact overlap (delta=0) — the common re-export case
+        c.drawString(72, 700, "Hello Mississippi")
+        c.drawString(72, 700, "Hello Mississippi")
+        # small positional offset (sub-point double-strike)
+        c.drawString(72, 680, "Balloon Coffee")
+        c.drawString(72.4, 680, "Balloon Coffee")
+        c.showPage()
+
+    md = convert(make_pdf(draw))["markdown"]
+    # No doubling artifacts, at any size.
+    assert "JJUU" not in md
+    assert "HHee" not in md
+    assert "MMii" not in md
+    assert "BBaa" not in md
+    # Clean words present, with real double letters intact (not over-merged).
+    assert "JUNBI" in md
+    assert "Hello Mississippi" in md
+    assert "Balloon Coffee" in md

@@ -22,6 +22,16 @@ NUMERIC_HEADING_RE = re.compile(
 )
 MONO_HINTS = ("mono", "courier", "consolas", "menlo")
 
+# Some PDFs draw glyphs twice (fake-bold double-strike, or a duplicated text
+# layer from re-export), so extraction yields doubled text like "HHeelllloo".
+# The offset between the two copies SCALES with font size (measured ~0.3pt at
+# ~5pt body, ~1.2pt at 27–118pt headings), so a fixed tolerance can't fit both.
+# We drop same-text/font glyphs whose x0 AND top land within size*FRAC (plus a
+# small floor) of an earlier one — enough to catch the strike offset, well under
+# any real repeated letter's advance so "Mississippi"/"ll" survive.
+DEDUPE_SIZE_FRAC = 0.12
+DEDUPE_MIN_TOL = 0.5
+
 _CJK_CHAR_RE = re.compile(r"[　-ヿ㐀-鿿＀-￯]")
 
 
@@ -1298,6 +1308,43 @@ def _compute_table_unified_xs(tables_data):
         i = j if j > i else i + 1
 
 
+def _cluster_indices(sorted_vals, tol):
+    """Group indices of a sorted list where consecutive values are within tol."""
+    groups = [[0]]
+    for i in range(1, len(sorted_vals)):
+        if sorted_vals[i] - sorted_vals[i - 1] <= tol:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    return groups
+
+
+def _double_struck_ids(chars):
+    """Return id()s of double-struck / duplicate-layer glyphs to drop: same text,
+    fontname and size drawn within a size-scaled tolerance of an earlier glyph.
+    Keeps the first of each overlapping cluster; genuine repeated letters, whose
+    advance far exceeds the tolerance, form separate clusters and survive."""
+    groups = {}
+    for c in chars:
+        t = c.get("text", "")
+        if not t:  # keep whitespace: a doubled space must collapse too
+            continue
+        groups.setdefault((t, c.get("fontname"), round(c.get("size", 0), 1)), []).append(c)
+
+    remove = set()
+    for (_t, _fn, size), lst in groups.items():
+        if len(lst) < 2:
+            continue
+        tol = max(DEDUPE_MIN_TOL, size * DEDUPE_SIZE_FRAC)
+        lst.sort(key=lambda c: (c["top"], c["x0"]))
+        for tg in _cluster_indices([c["top"] for c in lst], tol):
+            row = sorted((lst[i] for i in tg), key=lambda c: c["x0"])
+            for xg in _cluster_indices([c["x0"] for c in row], tol):
+                for j in xg[1:]:
+                    remove.add(id(row[j]))
+    return remove
+
+
 def convert(pdf_bytes):
     pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
     _WARNINGS.clear()
@@ -1308,6 +1355,12 @@ def convert(pdf_bytes):
 
         raw_pages_lines = []  # (lines, page_height) per page — for artifact detection
         for page in pdf.pages:
+            # Collapse double-struck / duplicate-layer glyphs before anything
+            # reads chars — fixes doubled text ("HHeelllloo") in both body text
+            # and table cells (find_tables sees the filtered page too).
+            _ds = _double_struck_ids(page.chars)
+            if _ds:
+                page = page.filter(lambda obj, ids=_ds: id(obj) not in ids)
             raw_blank_boxes = _detect_blank_boxes(page)
             chars = _filter_vertical_chars(page.chars, page.height)
             _tag_hyperlinks(chars, page)
