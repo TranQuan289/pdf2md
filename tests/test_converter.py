@@ -1300,3 +1300,74 @@ def test_tc60_dedupe_double_struck_chars():
     assert "JUNBI" in md
     assert "Hello Mississippi" in md
     assert "Balloon Coffee" in md
+
+
+# ─── Streaming: progress heartbeat + per-page cache release ──────────────────
+def test_progress_callback_reports_every_page():
+    """convert() heartbeats once per page — the popup resets its stall watchdog
+    on this, so a long document must keep reporting instead of going silent."""
+    def draw(c):
+        for i in range(6):
+            c.setFont("Helvetica", 12)
+            c.drawString(72, 700, f"Page {i + 1} body text")
+            c.showPage()
+
+    seen = []
+    res = convert(make_pdf(draw), lambda done, total: seen.append((done, total)))
+    assert res["pages"] == 6
+    assert seen == [(i, 6) for i in range(1, 7)]
+
+
+def test_pages_are_closed_after_conversion():
+    """Every page's pdfplumber cache must be dropped as the page is consumed —
+    retaining them is what pushed an 800-page PDF past the wasm32 4 GB ceiling."""
+    import pdfplumber
+
+    closed = []
+    original = pdfplumber.page.Page.close
+
+    def spy(self):
+        closed.append(id(self))
+        return original(self)
+
+    def draw(c):
+        for i in range(4):
+            c.setFont("Helvetica", 12)
+            c.drawString(72, 700, f"Section {i}")
+            c.showPage()
+
+    pdfplumber.page.Page.close = spy
+    try:
+        convert(make_pdf(draw))
+    finally:
+        pdfplumber.page.Page.close = original
+    assert len(set(closed)) >= 4
+
+
+def test_convert_without_progress_callback():
+    """The callback stays optional — existing callers pass bytes only."""
+    def draw(c):
+        c.setFont("Helvetica", 12)
+        c.drawString(72, 700, "Solo page")
+        c.showPage()
+
+    assert "Solo page" in convert(make_pdf(draw))["markdown"]
+
+
+def test_fast_char_path_matches_pdfplumber():
+    """The LTChar fast path self-verifies against pdfplumber on the first char
+    and disables itself on any mismatch. Reaching "on" means the schema still
+    matches — if a pdfplumber upgrade changes it, this fails loudly here rather
+    than silently costing ~20% of every conversion."""
+    import converter as C
+
+    def draw(c):
+        c.setFont("Helvetica-Bold", 18)
+        c.drawString(72, 760, "Heading")
+        c.setFont("Helvetica", 11)
+        c.drawString(72, 700, "Body text with a mix of sizes.")
+        c.showPage()
+
+    C._char_fast[0] = "unverified"
+    convert(make_pdf(draw))
+    assert C._char_fast[0] == "on"

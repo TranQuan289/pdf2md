@@ -6,9 +6,75 @@ then applies the same heuristics as src/convertmd/ on the Python side.
 
 import io
 import re
+from bisect import bisect_left
 from collections import Counter
+from unicodedata import normalize as normalize_unicode
 
 import pdfplumber
+from pdfminer.layout import LTChar
+from pdfplumber.page import fix_fontname_bytes
+from pdfplumber.utils import resolve_and_decode
+
+# --- Fast path for char objects ------------------------------------------
+# pdfplumber turns every layout object into a dict by mapping a freshly built
+# closure over the object's __dict__ and deep-resolving each value. For LTChar —
+# ~97% of the objects in a text PDF — those values are already plain floats,
+# strings, bools and tuples of floats, so the resolution is pure overhead: it is
+# half of all parsing time, and parsing is 76% of a convert (24s of a 70s
+# 798-page run). Chars take the fast path below; every other object type keeps
+# the library's implementation.
+#
+# The fast dict is compared against the library's on the first char of the run
+# and the patch drops itself if they ever disagree, so a pdfplumber upgrade that
+# changes the char schema costs the speed-up, never correctness.
+_CHAR_FAST_KEYS = ("adv", "height", "matrix", "size", "upright", "fontname",
+                   "width", "x0", "x1", "y0", "y1", "mcid", "tag")
+_orig_process_object = pdfplumber.page.Page.process_object
+_char_fast = ["unverified"]  # "unverified" → "on" | "off"
+
+
+def _process_char(page, obj):
+    d = obj.__dict__
+    attr = {k: d[k] for k in _CHAR_FAST_KEYS if k in d}
+    if isinstance(attr.get("fontname"), bytes):  # rare byte-encoded fontname
+        attr["fontname"] = fix_fontname_bytes(attr["fontname"])
+    attr["object_type"] = "char"
+    attr["page_number"] = page.page_number
+    attr["ncs"] = resolve_and_decode(obj.ncs.name)
+    text = obj.get_text()
+    norm = page.pdf.unicode_norm
+    attr["text"] = normalize_unicode(norm, text) if norm is not None else text
+    gs = obj.graphicstate
+    attr["stroking_color"] = gs.scolor if isinstance(gs.scolor, tuple) else (gs.scolor,)
+    attr["non_stroking_color"] = gs.ncolor if isinstance(gs.ncolor, tuple) else (gs.ncolor,)
+    mb_x0, mb_top = page.mediabox[:2]
+    attr["top"] = (page.height - attr["y1"]) + mb_top
+    attr["bottom"] = (page.height - attr["y0"]) + mb_top
+    attr["doctop"] = page.initial_doctop + attr["top"]
+    if mb_x0:
+        attr["x0"] += mb_x0
+        attr["x1"] += mb_x0
+    return attr
+
+
+def _process_object(self, obj):
+    state = _char_fast[0]
+    if state == "off" or type(obj) is not LTChar:
+        return _orig_process_object(self, obj)
+    try:
+        attr = _process_char(self, obj)
+        if state == "unverified":
+            if attr != _orig_process_object(self, obj):
+                raise ValueError("char schema mismatch")
+            _char_fast[0] = "on"
+    except Exception:
+        _char_fast[0] = "off"
+        return _orig_process_object(self, obj)
+    return attr
+
+
+pdfplumber.page.Page.process_object = _process_object
+# -------------------------------------------------------------------------
 
 BULLET_RE = re.compile(r"^\s*[•‣◦●○▪■□–—\-*⚫・]\s*(.+)")
 ORDERED_RE = re.compile(r"^\s*(\d+)[.)]\s+(.*)")
@@ -262,6 +328,20 @@ def _filter_vertical_chars(chars, page_height, x_tol=3, min_column=5,
     for c in chars:
         by_row.setdefault(int(c["top"]), []).append(c)
 
+    # Each row sorted by x0, built on demand — the neighbour test below only
+    # ever looks at a narrow x-window, so bisecting into it beats scanning the
+    # whole row. On body text every left-aligned margin char forms a column
+    # group, which made the naive scan the second-hottest spot in a convert.
+    row_views = {}
+
+    def row_view(r):
+        v = row_views.get(r)
+        if v is None:
+            lst = sorted(by_row.get(r, ()), key=lambda ch: ch["x0"])
+            v = (lst, [ch["x0"] for ch in lst])
+            row_views[r] = v
+        return v
+
     threshold = page_height * min_y_span_ratio
     bad = set()
     for g in groups:
@@ -272,15 +352,21 @@ def _filter_vertical_chars(chars, page_height, x_tol=3, min_column=5,
             continue
         for vc in g:
             has_neighbor = False
-            base = int(vc["top"])
-            for row in range(base - 3, base + 4):
-                for other in by_row.get(row, ()):
-                    if other is vc:
+            vtop = vc["top"]
+            vx0 = vc["x0"]
+            base = int(vtop)
+            lo_x = vx0 - isolation_radius
+            hi_x = vx0 + isolation_radius
+            # |top difference| ≤ 2 confines neighbours to these five int rows.
+            for row in range(base - 2, base + 3):
+                lst, xs = row_view(row)
+                i = bisect_left(xs, lo_x)
+                while i < len(lst) and xs[i] <= hi_x:
+                    other = lst[i]
+                    i += 1
+                    if other is vc or abs(other["top"] - vtop) > 2:
                         continue
-                    if abs(other["top"] - vc["top"]) > 2:
-                        continue
-                    dx = abs(other["x0"] - vc["x0"])
-                    if dx <= x_tol or dx > isolation_radius:
+                    if abs(other["x0"] - vx0) <= x_tol:
                         continue
                     has_neighbor = True
                     break
@@ -360,16 +446,6 @@ def _filter_page_artifacts(lines, page_height):
             continue
         out.append(l)
     return out
-
-
-def _body_size_from_chars(all_chars):
-    """Body size = mode of char sizes weighted by char count, across the whole
-    document (including table cells)."""
-    sizes = Counter()
-    for c in all_chars:
-        k = round(c.get("size", 12) * 2) / 2
-        sizes[k] += len(c["text"])
-    return sizes.most_common(1)[0][0] if sizes else 12.0
 
 
 def _heading_level(size, body):
@@ -956,58 +1032,6 @@ def _normalize_artifact_text(text):
     return " ".join(tokens).strip()
 
 
-def _collect_repeating_artifacts(pages_lines, n_pages, top_ratio=0.15, bottom_ratio=0.12, min_ratio=0.10):
-    """Find lines that repeat across many pages in the top/bottom margins.
-    Returns a set of normalized texts to drop."""
-    if n_pages < 3:
-        return set()
-    top_counts = Counter()
-    bot_counts = Counter()
-    for page_idx, (lines, ph) in enumerate(pages_lines):
-        seen_top = set()
-        seen_bot = set()
-        for l in lines:
-            t = l["text"].strip()
-            if not t or len(t) < 2:
-                continue
-            norm = _normalize_artifact_text(t)
-            if not norm or len(norm) < 2:
-                continue
-            if l["top"] < ph * top_ratio:
-                seen_top.add(norm)
-            elif l["bottom"] > ph * (1 - bottom_ratio):
-                seen_bot.add(norm)
-        for n in seen_top:
-            top_counts[n] += 1
-        for n in seen_bot:
-            bot_counts[n] += 1
-    threshold = max(2, int(n_pages * min_ratio))
-    artifacts = set()
-    for n, c in top_counts.items():
-        if c >= threshold:
-            artifacts.add(n)
-    for n, c in bot_counts.items():
-        if c >= threshold:
-            artifacts.add(n)
-    return artifacts
-
-
-def _is_artifact_line(line, ph, artifacts, top_ratio=0.15, bottom_ratio=0.12):
-    if not artifacts:
-        return False
-    in_top = line["top"] < ph * top_ratio
-    in_bot = line["bottom"] > ph * (1 - bottom_ratio)
-    if not (in_top or in_bot):
-        return False
-    text = line["text"].strip()
-    # Don't drop numeric-prefixed headings — those are real section headings
-    # repeated as running headers, useful for structure.
-    if NUMERIC_HEADING_RE.match(text):
-        return False
-    norm = _normalize_artifact_text(text)
-    return norm in artifacts
-
-
 def _merge_continuation_tables(markdown):
     """Merge consecutive <table> blocks for the same logical PDF table — they
     typically span multiple pages with header rows repeating. Keep the first
@@ -1237,75 +1261,47 @@ def _phantom_cols_for_grid(grid, n_rows, n_cols):
     return phantom
 
 
-def _compute_table_unified_xs(tables_data):
-    """Group consecutive tables by (title, file_name) identifier. For each
-    group with >1 table, attach a unified xs list and a shared phantom_cols
-    set (intersection across all pages of the run) to each member, so the
-    rendered rows stay aligned after the HTML-level merge."""
-    # Flatten to a list in page order
-    flat = []
-    for pd in tables_data:
-        for tbl in pd["tables"]:
-            flat.append(tbl)
-    if len(flat) < 2:
-        return
-    i = 0
-    while i < len(flat):
-        ident = _table_identifier(flat[i]["rows"])
-        if not (ident[0] or ident[1]):
-            i += 1
-            continue
-        run = [i]
-        j = i + 1
-        while j < len(flat):
-            nid = _table_identifier(flat[j]["rows"])
-            same_title = (ident[0] or "") == (nid[0] or "")
-            same_fname = (ident[1] or "") == (nid[1] or "") and ident[1] is not None
-            if not (same_title and same_fname):
-                break
-            run.append(j)
-            j += 1
-        if len(run) > 1:
-            xs_list = [_grid_bounds(flat[k]["tbl"])[0] for k in run]
-            uxs = _unified_xs(xs_list)
-            # Compute phantom_cols per page, take intersection: a col is only
-            # phantom if it's phantom on every page of the run. This prevents
-            # a col that has real content on one page (e.g., level-5 items
-            # only on later pages) from being dropped on the others.
-            # Also compute structural_cols across the union of all pages:
-            # a col is structural when, across the whole run, it only ever
-            # carries cs>1 anchors and never standalone cs=1 content. Without
-            # this, a page that has only empty cells at the col would miss
-            # the merge of empty + next-cell, breaking visual alignment.
-            shared_phantom = None
-            has_cs1_run = [False] * (len(uxs) - 1)
-            has_span_run = [False] * (len(uxs) - 1)
-            for k in run:
-                tbl = flat[k]["tbl"]
-                _, ys = _grid_bounds(tbl)
-                n_rows_k = max(1, len(ys) - 1)
-                n_cols_k = max(1, len(uxs) - 1)
-                grid = _build_grid(tbl, flat[k]["rows"], uxs, ys)
-                ph = _phantom_cols_for_grid(grid, n_rows_k, n_cols_k)
-                shared_phantom = ph if shared_phantom is None else (shared_phantom & ph)
-                for c in range(n_cols_k):
-                    for r in range(n_rows_k):
-                        cell = grid[r][c]
-                        if not (isinstance(cell, dict) and cell["text"]):
-                            continue
-                        if cell["cs"] == 1:
-                            has_cs1_run[c] = True
-                        elif cell["cs"] > 1:
-                            has_span_run[c] = True
-            shared_structural = {
-                c for c in range(len(uxs) - 1)
-                if has_span_run[c] and not has_cs1_run[c]
-            }
-            for k in run:
-                flat[k]["override_xs"] = uxs
-                flat[k]["override_phantom_cols"] = shared_phantom or set()
-                flat[k]["override_structural_cols"] = shared_structural
-        i = j if j > i else i + 1
+def _unify_table_run(run):
+    """Attach unified x-boundaries + shared phantom/structural cols to every
+    table of one continuation run (called with 2+ tables sharing an identifier)."""
+    xs_list = [_grid_bounds(t["tbl"])[0] for t in run]
+    uxs = _unified_xs(xs_list)
+    # Compute phantom_cols per page, take intersection: a col is only
+    # phantom if it's phantom on every page of the run. This prevents
+    # a col that has real content on one page (e.g., level-5 items
+    # only on later pages) from being dropped on the others.
+    # Also compute structural_cols across the union of all pages:
+    # a col is structural when, across the whole run, it only ever
+    # carries cs>1 anchors and never standalone cs=1 content. Without
+    # this, a page that has only empty cells at the col would miss
+    # the merge of empty + next-cell, breaking visual alignment.
+    shared_phantom = None
+    has_cs1_run = [False] * (len(uxs) - 1)
+    has_span_run = [False] * (len(uxs) - 1)
+    for t in run:
+        _, ys = _grid_bounds(t["tbl"])
+        n_rows_k = max(1, len(ys) - 1)
+        n_cols_k = max(1, len(uxs) - 1)
+        grid = _build_grid(t["tbl"], t["rows"], uxs, ys)
+        ph = _phantom_cols_for_grid(grid, n_rows_k, n_cols_k)
+        shared_phantom = ph if shared_phantom is None else (shared_phantom & ph)
+        for c in range(n_cols_k):
+            for r in range(n_rows_k):
+                cell = grid[r][c]
+                if not (isinstance(cell, dict) and cell["text"]):
+                    continue
+                if cell["cs"] == 1:
+                    has_cs1_run[c] = True
+                elif cell["cs"] > 1:
+                    has_span_run[c] = True
+    shared_structural = {
+        c for c in range(len(uxs) - 1)
+        if has_span_run[c] and not has_cs1_run[c]
+    }
+    for t in run:
+        t["override_xs"] = uxs
+        t["override_phantom_cols"] = shared_phantom or set()
+        t["override_structural_cols"] = shared_structural
 
 
 def _cluster_indices(sorted_vals, tol):
@@ -1345,29 +1341,231 @@ def _double_struck_ids(chars):
     return remove
 
 
-def convert(pdf_bytes):
+# ---------------------------------------------------------------------------
+# Streaming conversion
+#
+# A 798-page PDF peaked at ~4 GB RSS, past wasm32's hard 4 GB ceiling, so it
+# OOM'd the Pyodide worker. Two causes: pdfplumber caches every parsed object
+# per page and never frees it (1.3 GB for 200 pages on its own), and convert()
+# retained every page's chars, lines and Table objects until a final render loop.
+#
+# The fix keeps the SINGLE parsing pass — pdfminer parsing is ~70% of runtime,
+# so a second pass would nearly double it — and makes the retained state light:
+#   * each page is rendered to markdown strings as it is parsed, then closed
+#     (Page.close() drops pdfplumber's per-page cache),
+#   * the decisions that need whole-document knowledge are deferred, not the
+#     data behind them: heading level needs the body font size and running-
+#     header removal needs the repeat counts, so lines are emitted as tokens
+#     carrying a few scalars plus their already-rendered text, and resolved in
+#     a final cheap pass with no PDF access,
+#   * continuation tables need x-boundaries unified across the whole run, so
+#     only the current run's tables (and the pages backing them) stay alive.
+# ---------------------------------------------------------------------------
+
+# Cap on tables — and therefore open pages, ~7 MB of cache each — held back
+# waiting for a continuation run to end. Runs longer than this are unified in
+# chunks; alignment across the seam degrades, memory does not.
+TABLE_RUN_MAX = 32
+
+
+def _close_page(page):
+    """Release pdfplumber's per-page object cache, walking up to the parent when
+    this is a .filter() view (whose objects are derived from the parent's)."""
+    seen = 0
+    while page is not None and seen < 4:
+        try:
+            page.close()
+        except Exception:
+            pass
+        page = getattr(page, "parent_page", None)
+        seen += 1
+
+
+def _accumulate_artifact_counts(lines, ph, top_counts, bot_counts,
+                                top_ratio=0.15, bottom_ratio=0.12):
+    """Count normalized top/bottom-margin texts of one page, so running
+    headers/footers can be found without keeping every page's lines alive."""
+    seen_top = set()
+    seen_bot = set()
+    for l in lines:
+        t = l["text"].strip()
+        if not t or len(t) < 2:
+            continue
+        norm = _normalize_artifact_text(t)
+        if not norm or len(norm) < 2:
+            continue
+        if l["top"] < ph * top_ratio:
+            seen_top.add(norm)
+        elif l["bottom"] > ph * (1 - bottom_ratio):
+            seen_bot.add(norm)
+    for n in seen_top:
+        top_counts[n] += 1
+    for n in seen_bot:
+        bot_counts[n] += 1
+
+
+def _artifacts_from_counts(top_counts, bot_counts, n_pages, min_ratio=0.10):
+    if n_pages < 3:
+        return set()
+    threshold = max(2, int(n_pages * min_ratio))
+    return {n for n, c in top_counts.items() if c >= threshold} | \
+           {n for n, c in bot_counts.items() if c >= threshold}
+
+
+def _artifact_key(line, ph, top_ratio=0.15, bottom_ratio=0.12):
+    """Normalized text under which `line` would be dropped as a running
+    header/footer, or None if it can never be one. Lets the drop decision wait
+    for the document-wide counts while the line itself is freed."""
+    in_top = line["top"] < ph * top_ratio
+    in_bot = line["bottom"] > ph * (1 - bottom_ratio)
+    if not (in_top or in_bot):
+        return None
+    text = line["text"].strip()
+    # Don't drop numeric-prefixed headings — those are real section headings
+    # repeated as running headers, useful for structure.
+    if NUMERIC_HEADING_RE.match(text):
+        return None
+    return _normalize_artifact_text(text)
+
+
+def _line_md(ln, text):
+    """Render a line the way it reads when it is NOT a heading. Depends only on
+    the line itself, so it can run during the streaming pass — which is what
+    lets the line's chars be dropped before the heading level is known."""
+    m = BULLET_RE.match(text)
+    if m:
+        cc = _content_chars(ln["chars"], text, m.start(1))
+        return "- " + (_inline_md(cc) if cc else m.group(1))
+    m = ORDERED_RE.match(text)
+    if m:
+        cc = _content_chars(ln["chars"], text, m.start(2))
+        return f"{m.group(1)}. {_inline_md(cc) if cc else m.group(2)}"
+    if all(_is_mono(c.get("fontname", "")) for c in ln["chars"]):
+        return "    " + text
+    return _inline_md(ln["chars"])
+
+
+def _render_table_data(td):
+    tbl = td.get("tbl")
+    if tbl is not None and _is_complex_table(tbl):
+        return _render_html_table(
+            tbl, td["rows"], td["page"], td["blank_boxes"],
+            override_xs=td.get("override_xs"),
+            override_phantom_cols=td.get("override_phantom_cols"),
+            override_structural_cols=td.get("override_structural_cols"),
+        )
+    return _render_table(td["rows"])
+
+
+def _resolve_tokens(tokens, body, artifacts):
+    """Second, PDF-free pass: turn the token stream into markdown lines now that
+    the body font size and the running-header set are known."""
+    out = []
+    prev_bottom = None  # Bottom Y of previous emitted text line on this page.
+    for tk in tokens:
+        kind = tk["k"]
+        if kind == "page_end":
+            out.append("")
+            prev_bottom = None
+            continue
+        if kind == "table":
+            out.append(tk["md"])
+            out.append("")
+            prev_bottom = None
+            continue
+        if tk["art"] is not None and tk["art"] in artifacts:
+            continue
+        text = tk["text"]
+        lvl = _heading_level(tk["size"], body)
+        # Lines ending with a sentence terminator are descriptive text,
+        # not headings (even if pdfplumber reports a slightly larger
+        # font from inline formatting).
+        if lvl and text.rstrip().endswith(("。", ".", "．")):
+            lvl = 0
+        # Size-only headings additionally require a visual gap above —
+        # real headings start a new block. Use the PDF Y coords: if the
+        # gap to the previous line is less than ~0.6× line height, this
+        # line is a continuation, not a heading.
+        if lvl and prev_bottom is not None:
+            gap = tk["top"] - prev_bottom
+            line_h = max(tk["bottom"] - tk["top"], body)
+            if gap < line_h * 0.6:
+                lvl = 0
+        # Numeric heading override: "1.", "1.1", "1.1.1" with short
+        # text become headings with level matching dot-depth.
+        # Multi-segment (≥2 dots) is unambiguously a heading; single
+        # segment "1." also requires slightly larger font to avoid
+        # confusing with ordered list items.
+        nm = NUMERIC_HEADING_RE.match(text)
+        if (nm and len(text) <= 100
+                and not text.rstrip().endswith(("。", ".", "．"))):
+            segs = [s for s in re.split(r"[\.．]", nm.group(1)) if s]
+            if len(segs) >= 2 or tk["size"] >= body * 1.05:
+                plvl = min(max(len(segs), 1), 4)
+                lvl = plvl if not lvl else min(lvl, plvl)
+        out.append("#" * lvl + " " + text if lvl else tk["md"])
+        if lvl:
+            out.append("")
+        prev_bottom = tk["bottom"]
+    return out
+
+
+def convert(pdf_bytes, progress=None):
+    """Convert PDF bytes to markdown.
+
+    `progress`, when given, is called as progress(page_index, page_count) after
+    each page so the caller can report progress and keep its watchdog alive."""
     pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
     _WARNINGS.clear()
     try:
-        pages_data = []
+        n_pages = len(pdf.pages)
         total_tables = 0
-        all_chars = []
+        text_chars = 0
+        size_counts = Counter()   # rounded font size → char count, for body size
+        top_counts = Counter()    # normalized margin text → pages it appears on
+        bot_counts = Counter()
+        tokens = []
+        # Tables of the continuation run still open, plus the pages they read
+        # from — both released by flush_run().
+        run = []
+        run_pages = []
 
-        raw_pages_lines = []  # (lines, page_height) per page — for artifact detection
-        for page in pdf.pages:
+        def flush_run():
+            if len(run) > 1:
+                try:
+                    _unify_table_run(run)
+                except Exception:
+                    _warn("table alignment failed on a continuation run")
+            for td in run:
+                td["token"]["md"] = _render_table_data(td)
+                td["tbl"] = None
+                td["page"] = None
+                td.pop("token", None)
+            run.clear()
+            for p in run_pages:
+                _close_page(p)
+            run_pages.clear()
+
+        for page_idx in range(n_pages):
+            page = pdf.pages[page_idx]
             # Collapse double-struck / duplicate-layer glyphs before anything
             # reads chars — fixes doubled text ("HHeelllloo") in both body text
             # and table cells (find_tables sees the filtered page too).
             _ds = _double_struck_ids(page.chars)
             if _ds:
                 page = page.filter(lambda obj, ids=_ds: id(obj) not in ids)
+            ph = page.height
             raw_blank_boxes = _detect_blank_boxes(page)
-            chars = _filter_vertical_chars(page.chars, page.height)
+            chars = _filter_vertical_chars(page.chars, ph)
             _tag_hyperlinks(chars, page)
-            all_chars.extend(chars)
+            for c in chars:
+                t = c.get("text") or ""
+                size_counts[round(c.get("size", 12) * 2) / 2] += len(t)
+                if t.strip():
+                    text_chars += 1
             lines = _chars_to_lines(chars)
-            lines = _filter_page_artifacts(lines, page.height)
-            raw_pages_lines.append((lines, page.height))
+            lines = _filter_page_artifacts(lines, ph)
+            _accumulate_artifact_counts(lines, ph, top_counts, bot_counts)
 
             try:
                 pdfp_tables = page.find_tables(table_settings=TABLE_SETTINGS)
@@ -1377,7 +1575,7 @@ def convert(pdf_bytes):
                 if pdfp_tables:
                     extended = []
                     for t in pdfp_tables:
-                        below = page.height - t.bbox[3]
+                        below = ph - t.bbox[3]
                         if below > 30:
                             t_alt = next((
                                 u for u in page.find_tables(table_settings=TABLE_SETTINGS_TEXT_ROWS)
@@ -1441,118 +1639,79 @@ def convert(pdf_bytes):
             total_tables += len(tables)
 
             non_table_lines = [l for l in lines if not _line_inside_any_bbox(l, table_bboxes)]
-            non_table_lines = _reorder_columns(non_table_lines, page.width, page.height)
+            non_table_lines = _reorder_columns(non_table_lines, page.width, ph)
 
-            pages_data.append({
-                "lines": non_table_lines,
-                "tables": tables,
-                "width": page.width,
-                "height": page.height,
-            })
-
-        artifacts = _collect_repeating_artifacts(raw_pages_lines, len(raw_pages_lines))
-        for pd in pages_data:
-            pd["lines"] = [l for l in pd["lines"] if not _is_artifact_line(l, pd["height"], artifacts)]
-
-        _compute_table_unified_xs(pages_data)
-
-        body = _body_size_from_chars(all_chars)
-        out = []
-
-        for pd in pages_data:
-            # Build mixed list of items (tables + lines), sort by Y so tables
-            # appear in their original visual position rather than all-first.
-            items = []
-            for tbl in pd["tables"]:
-                items.append({"y": tbl["bbox"][1], "kind": "table", "data": tbl})
-            for ln in pd["lines"]:
-                items.append({"y": ln["top"], "kind": "line", "data": ln})
+            # Emit tables and lines interleaved in Y order, so a table appears
+            # in its original visual position rather than after all the text.
+            items = [{"y": t["bbox"][1], "kind": "table", "data": t} for t in tables]
+            items += [{"y": l["top"], "kind": "line", "data": l} for l in non_table_lines]
             items.sort(key=lambda x: x["y"])
 
-            prev_bottom = None  # Bottom Y of previous emitted text line on this page.
             for item in items:
                 if item["kind"] == "table":
-                    tbl_data = item["data"]
-                    tbl_obj = tbl_data.get("tbl")
-                    if tbl_obj and _is_complex_table(tbl_obj):
-                        out.append(_render_html_table(
-                            tbl_obj, tbl_data["rows"],
-                            tbl_data["page"], tbl_data["blank_boxes"],
-                            override_xs=tbl_data.get("override_xs"),
-                            override_phantom_cols=tbl_data.get("override_phantom_cols"),
-                            override_structural_cols=tbl_data.get("override_structural_cols"),
-                        ))
-                    else:
-                        out.append(_render_table(tbl_data["rows"]))
-                    out.append("")
-                    prev_bottom = None
+                    td = item["data"]
+                    token = {"k": "table", "md": ""}
+                    tokens.append(token)
+                    # A run is a maximal stretch of consecutive tables sharing a
+                    # (title, file name) identifier; only those need unified xs,
+                    # so anything else renders and frees its page right away.
+                    ident = _table_identifier(td["rows"])
+                    if not (ident[0] or ident[1]):
+                        flush_run()
+                        token["md"] = _render_table_data(td)
+                        td["tbl"] = None
+                        td["page"] = None
+                        continue
+                    if run:
+                        prev = _table_identifier(run[-1]["rows"])
+                        same = ((prev[0] or "") == (ident[0] or "")
+                                and (prev[1] or "") == (ident[1] or "")
+                                and prev[1] is not None)
+                        if not same or len(run) >= TABLE_RUN_MAX:
+                            flush_run()
+                    td["token"] = token
+                    run.append(td)
                     continue
                 ln = item["data"]
                 text = ln["text"].strip()
                 if not text:
                     continue
-                lvl = _heading_level(ln["size"], body)
-                # Lines ending with a sentence terminator are descriptive text,
-                # not headings (even if pdfplumber reports a slightly larger
-                # font from inline formatting).
-                if lvl and text.rstrip().endswith(("。", ".", "．")):
-                    lvl = 0
-                # Size-only headings additionally require a visual gap above —
-                # real headings start a new block. Use the PDF Y coords: if the
-                # gap to the previous line is less than ~0.6× line height, this
-                # line is a continuation, not a heading.
-                if lvl and prev_bottom is not None:
-                    gap = ln["top"] - prev_bottom
-                    line_h = max(ln["bottom"] - ln["top"], body)
-                    if gap < line_h * 0.6:
-                        lvl = 0
-                # Numeric heading override: "1.", "1.1", "1.1.1" with short
-                # text become headings with level matching dot-depth.
-                # Multi-segment (≥2 dots) is unambiguously a heading; single
-                # segment "1." also requires slightly larger font to avoid
-                # confusing with ordered list items.
-                nm = NUMERIC_HEADING_RE.match(text)
-                if (nm and len(text) <= 100
-                        and not text.rstrip().endswith(("。", ".", "．"))):
-                    segs = [s for s in re.split(r"[\.．]", nm.group(1)) if s]
-                    if len(segs) >= 2 or ln["size"] >= body * 1.05:
-                        plvl = min(max(len(segs), 1), 4)
-                        lvl = plvl if not lvl else min(lvl, plvl)
-                if lvl:
-                    out.append("#" * lvl + " " + text)
-                    out.append("")
-                    prev_bottom = ln["bottom"]
-                    continue
-                m = BULLET_RE.match(text)
-                if m:
-                    cc = _content_chars(ln["chars"], text, m.start(1))
-                    out.append("- " + (_inline_md(cc) if cc else m.group(1)))
-                    prev_bottom = ln["bottom"]
-                    continue
-                m = ORDERED_RE.match(text)
-                if m:
-                    cc = _content_chars(ln["chars"], text, m.start(2))
-                    out.append(f"{m.group(1)}. {_inline_md(cc) if cc else m.group(2)}")
-                    prev_bottom = ln["bottom"]
-                    continue
-                if all(_is_mono(c.get("fontname", "")) for c in ln["chars"]):
-                    out.append("    " + text)
-                    prev_bottom = ln["bottom"]
-                    continue
-                out.append(_inline_md(ln["chars"]))
-                prev_bottom = ln["bottom"]
-            out.append("")
+                tokens.append({
+                    "k": "line",
+                    "text": text,
+                    "md": _line_md(ln, text),
+                    "size": ln["size"],
+                    "top": ln["top"],
+                    "bottom": ln["bottom"],
+                    "art": _artifact_key(ln, ph),
+                })
+            tokens.append({"k": "page_end"})
+
+            # Hold the page open only while a table of the pending run still
+            # reads from it; otherwise drop its cache now.
+            if any(td["page"] is page for td in run):
+                run_pages.append(page)
+            else:
+                _close_page(page)
+            if progress is not None:
+                progress(page_idx + 1, n_pages)
+
+        flush_run()
+
+        body = size_counts.most_common(1)[0][0] if size_counts else 12.0
+        artifacts = _artifacts_from_counts(top_counts, bot_counts, n_pages)
+        out = _resolve_tokens(tokens, body, artifacts)
+        tokens = None
 
         out = _dedupe_consecutive_headings(out)
         markdown = "\n".join(out).rstrip() + "\n"
         markdown = _merge_continuation_tables(markdown)
-        # Count of glyphs with actual text content. Zero across all pages means
-        # the PDF carries no extractable text (scanned / image-only) — the UI
-        # uses this to warn instead of presenting an empty result as success.
-        text_chars = sum(1 for c in all_chars if (c.get("text") or "").strip())
+        # `text_chars` counts glyphs with actual content. Zero across all pages
+        # means the PDF carries no extractable text (scanned / image-only) — the
+        # UI uses this to warn instead of presenting an empty result as success.
         return {
             "markdown": markdown,
-            "pages": len(pages_data),
+            "pages": n_pages,
             "tables": total_tables,
             "warnings": len(_WARNINGS),
             "text_chars": text_chars,

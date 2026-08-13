@@ -46,3 +46,4 @@ tests/fixtures/real_world/*.md
 
 # Release zips
 *.zip
+data-test/

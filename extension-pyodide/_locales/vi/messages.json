@@ -20,6 +20,10 @@
   "statusLoading": { "message": "Đang tải…" },
   "statusReady": { "message": "Sẵn sàng." },
   "statusConverting": { "message": "Đang chuyển đổi…" },
+  "statusConvertingPage": {
+    "message": "Đang chuyển đổi… trang $DONE$ / $TOTAL$",
+    "placeholders": { "done": { "content": "$1" }, "total": { "content": "$2" } }
+  },
   "statusCancelled": { "message": "Đã hủy." },
   "statusCancelledReloading": { "message": "Đã hủy — đang tải lại bộ chuyển đổi…" },
   "filenamePending": { "message": "(tự nhận diện sau khi tải)" },
@@ -59,7 +63,9 @@
   "errCopyFailed": {
     "message": "Sao chép thất bại — hãy chọn văn bản xem trước và sao chép thủ công."
   },
-  "errTooLong": { "message": "Chuyển đổi quá lâu — hãy thử PDF nhỏ hơn rồi tải lại." },
+  "errTooLong": {
+    "message": "Chuyển đổi bị treo — không trang nào hoàn tất trong một lúc. Hãy tải lại và thử lại."
+  },
   "errNoTabAccess": {
     "message": "Không truy cập được tab này. Nếu mở PDF cục bộ, hãy bật \"Cho phép truy cập URL tệp\": chrome://extensions → PDF to MD → Chi tiết."
   },
@@ -98,7 +104,9 @@
     "message": "PDF này được bảo vệ bằng mật khẩu. Hãy gỡ mật khẩu rồi thử lại."
   },
   "ofsErrCorrupted": { "message": "Không đọc được PDF — tệp có thể bị hỏng. Hãy tải lại." },
-  "ofsErrOom": { "message": "Không đủ bộ nhớ — hãy thử PDF nhỏ hơn (khuyến nghị: dưới 50 trang)." },
+  "ofsErrOom": {
+    "message": "Không đủ bộ nhớ — hãy đóng bớt tab rồi thử lại, hoặc dùng PDF nhỏ hơn."
+  },
   "ofsErrUnsupported": { "message": "Định dạng PDF không hỗ trợ — chuyển đổi thất bại." },
   "ofsErrGeneric": { "message": "Chuyển đổi thất bại — PDF không hỗ trợ hoặc bị hỏng." }
 }

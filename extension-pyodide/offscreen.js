@@ -13,6 +13,9 @@ let loadPhase = null; // i18n KEY of the current load stage; popup localizes it
 // popup picks it up via get-status; idle teardown flushes a result to a download.
 let pendingResult = null;
 let idleTimer = null;
+// Latest {done, total} page heartbeat of the running conversion, so a popup
+// reopened mid-run resumes the readout instead of showing a bare "Converting…".
+let convertProgress = null;
 
 function broadcast(msg) {
   chrome.runtime.sendMessage(msg).catch(() => {});
@@ -75,8 +78,13 @@ function handleWorkerMessage(msg) {
       pendingResult = { kind: "error", key: msg.key };
       broadcast({ target: "popup", type: "error", key: msg.key });
       break;
+    case "convert-progress":
+      convertProgress = { done: msg.done, total: msg.total };
+      broadcast({ target: "popup", type: "convert-progress", ...convertProgress });
+      break;
     case "result": {
       converting = false;
+      convertProgress = null;
       const payload = {
         markdown: msg.markdown,
         filename: msg.filename,
@@ -92,6 +100,7 @@ function handleWorkerMessage(msg) {
     }
     case "convert-error":
       converting = false;
+      convertProgress = null;
       deliver({ target: "popup", type: "error", key: msg.key }).then((handled) => {
         if (!handled) pendingResult = { kind: "error", key: msg.key };
       });
@@ -115,7 +124,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.target !== "offscreen") return false;
 
   if (msg.type === "get-status") {
-    sendResponse({ ready, converting, pending: pendingResult, loadPhase });
+    sendResponse({
+      ready,
+      converting,
+      pending: pendingResult,
+      loadPhase,
+      progress: convertProgress,
+    });
     return false;
   }
 
@@ -132,6 +147,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     cancelIdleTeardown();
     pendingResult = null;
+    convertProgress = null;
     converting = true;
     // Bytes travel via IndexedDB (popup → worker); only the filename comes over
     // chrome.runtime, so nothing here can hit the 64 MiB message cap.

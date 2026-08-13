@@ -25,7 +25,11 @@ let converting = false;
 let popupReady = false;
 let onPdfTab = false;
 let convertWatchdog = null;
-const CONVERT_TIMEOUT_MS = 120_000;
+// Stall timeout, NOT a total budget: the worker heartbeats once per page, and
+// every heartbeat re-arms this. A 798-page PDF legitimately runs for minutes,
+// so capping total time killed big documents that were converting fine; what
+// actually signals a hang is no page finishing for this long.
+const CONVERT_STALL_MS = 120_000;
 
 // Cancel support: the active download's AbortController, and whether we've
 // handed the PDF to the offscreen runtime (convertPhase — Python is running and
@@ -43,6 +47,12 @@ function showBar(on) {
 function startProgress() {
   status(t("statusConverting"));
   showBar(true);
+}
+
+function showConvertProgress(done, total) {
+  status(
+    total > 1 ? t("statusConvertingPage", [String(done), String(total)]) : t("statusConverting")
+  );
 }
 
 function stopProgress() {
@@ -70,10 +80,10 @@ function restartOffscreen(message) {
   scheduleFirstTimeHint();
 }
 
-// Recovers the popup if conversion never returns. The stuck Python run keeps
-// the offscreen runtime unusable, so restart it like a cancel — otherwise a
-// stale result could land on an unlocked UI or a retry would queue behind it.
-function startWatchdog(ms = CONVERT_TIMEOUT_MS) {
+// Recovers the popup if conversion stalls. The stuck Python run keeps the
+// offscreen runtime unusable, so restart it like a cancel — otherwise a stale
+// result could land on an unlocked UI or a retry would queue behind it.
+function startWatchdog(ms = CONVERT_STALL_MS) {
   clearWatchdog();
   convertWatchdog = setTimeout(() => {
     userCancelled = true;
@@ -391,6 +401,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       // Offscreen sends an i18n key (it can't localize itself); popup resolves it.
       status(t(msg.key));
       break;
+    case "convert-progress":
+      if (!convertPhase || userCancelled) break;
+      showConvertProgress(msg.done, msg.total);
+      startWatchdog(); // a finished page proves the run is alive
+      break;
     case "ready":
       popupReady = true;
       clearHint();
@@ -603,6 +618,7 @@ async function init() {
       clearHint();
       setConverting(true);
       startProgress();
+      if (resp.progress) showConvertProgress(resp.progress.done, resp.progress.total);
       startWatchdog();
     } else if (resp?.pending) {
       // Conversion finished while the popup was closed — show its buffered

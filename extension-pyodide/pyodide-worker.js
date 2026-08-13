@@ -85,13 +85,26 @@ self.onmessage = async (e) => {
   }
   try {
     pyodide.globals.set("_pdf_bytes", data);
+    // Heartbeat: convert() calls this once per page. The popup shows it as
+    // progress and resets its stall watchdog on it — without a heartbeat a
+    // legitimately long document is indistinguishable from a hang, and an
+    // 800-page PDF gets killed mid-run. Only report on whole-percent changes
+    // so page count doesn't dictate message volume.
+    let lastPct = -1;
+    pyodide.globals.set("_progress", (done, total) => {
+      const pct = total > 0 ? Math.floor((done / total) * 100) : 0;
+      if (pct === lastPct && done !== total) return;
+      lastPct = pct;
+      post({ type: "convert-progress", done, total });
+    });
     let result;
     try {
       result = pyodide
-        .runPython("convert(bytes(_pdf_bytes))")
+        .runPython("convert(bytes(_pdf_bytes), _progress)")
         .toJs({ dict_converter: Object.fromEntries });
     } finally {
       pyodide.globals.delete("_pdf_bytes");
+      pyodide.globals.delete("_progress");
     }
     post({
       type: "result",

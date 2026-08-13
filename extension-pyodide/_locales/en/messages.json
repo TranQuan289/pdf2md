@@ -20,6 +20,10 @@
   "statusLoading": { "message": "Loading…" },
   "statusReady": { "message": "Ready." },
   "statusConverting": { "message": "Converting…" },
+  "statusConvertingPage": {
+    "message": "Converting… page $DONE$ / $TOTAL$",
+    "placeholders": { "done": { "content": "$1" }, "total": { "content": "$2" } }
+  },
   "statusCancelled": { "message": "Cancelled." },
   "statusCancelledReloading": { "message": "Cancelled — reloading converter…" },
   "filenamePending": { "message": "(auto-detected after fetch)" },
@@ -57,7 +61,9 @@
     "message": "This looks like a scanned or image-only PDF — no text could be extracted. OCR isn't supported."
   },
   "errCopyFailed": { "message": "Copy failed — select the preview text and copy manually." },
-  "errTooLong": { "message": "Conversion is taking too long — try a smaller PDF, then reload." },
+  "errTooLong": {
+    "message": "Conversion stalled — no page finished for a while. Reload and try again."
+  },
   "errNoTabAccess": {
     "message": "No access to this tab. If opening a local PDF, enable \"Allow access to file URLs\": chrome://extensions → PDF to MD → Details."
   },
@@ -103,7 +109,7 @@
     "message": "Cannot read this PDF — file may be corrupted. Try re-downloading it."
   },
   "ofsErrOom": {
-    "message": "Not enough memory — try a smaller PDF (recommended: under 50 pages)."
+    "message": "Not enough memory — close some tabs and retry, or try a smaller PDF."
   },
   "ofsErrUnsupported": { "message": "Unsupported PDF format — conversion failed." },
   "ofsErrGeneric": { "message": "Conversion failed — unsupported or damaged PDF." }
